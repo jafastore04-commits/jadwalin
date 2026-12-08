@@ -28,19 +28,21 @@ export async function sendLocalPushReminder(title: string, body: string): Promis
   if (typeof window === 'undefined' || !('Notification' in window)) return;
   if (Notification.permission !== 'granted') return;
 
+  const iconUrl = `${import.meta.env.BASE_URL}pwa-192x192.png`;
+
   try {
     if ('serviceWorker' in navigator) {
       const reg = await navigator.serviceWorker.getRegistration();
       if (reg) {
         await reg.showNotification(title, {
           body,
-          icon: '/pwa-192x192.png',
-          badge: '/pwa-192x192.png',
+          icon: iconUrl,
+          badge: iconUrl,
         });
         return;
       }
     }
-    new Notification(title, { body, icon: '/pwa-192x192.png' });
+    new Notification(title, { body, icon: iconUrl });
   } catch {
     // Ignore notification display failure
   }

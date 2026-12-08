@@ -170,6 +170,10 @@
           "type": "string",
           "enum": ["high", "medium", "low"]
         },
+        "sentiment": {
+          "type": "string",
+          "enum": ["positive", "neutral", "urgent"]
+        },
         "isRead": {
           "type": "boolean"
         },

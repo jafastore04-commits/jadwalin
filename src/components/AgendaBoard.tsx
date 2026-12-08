@@ -3,6 +3,8 @@ import {
   CalendarCheck,
   CalendarPlus,
   CheckCircle2,
+  Eye,
+  EyeOff,
   ExternalLink,
   RefreshCw,
   Trash2,
@@ -57,6 +59,22 @@ function getAgendaTypeLabel(type: AgendaType): string {
   return 'Meeting';
 }
 
+function getTodayStartTimestamp(): number {
+  const now = new Date();
+  now.setHours(0, 0, 0, 0);
+  return now.getTime();
+}
+
+function isDateStringExpired(startIso: string, endIso?: string, todayStartMs = getTodayStartTimestamp()): boolean {
+  const targetMs = Date.parse(endIso || startIso);
+  if (Number.isNaN(targetMs)) {
+    const startMs = Date.parse(startIso);
+    if (Number.isNaN(startMs)) return false;
+    return startMs < todayStartMs;
+  }
+  return targetMs < todayStartMs;
+}
+
 export const AgendaBoard: React.FC<AgendaBoardProps> = ({
   agendas,
   calendarEvents,
@@ -70,17 +88,40 @@ export const AgendaBoard: React.FC<AgendaBoardProps> = ({
   onRequestDeleteAgenda,
 }) => {
   const [typeFilter, setTypeFilter] = useState<'all' | AgendaType>('all');
+  const [hideExpired, setHideExpired] = useState<boolean>(true);
+
+  const todayStartMs = useMemo(() => getTodayStartTimestamp(), []);
 
   const unsyncedAgendas = useMemo(
-    () => agendas.filter((a) => !a.calendarSynced && a.status === 'upcoming'),
-    [agendas]
+    () =>
+      agendas.filter(
+        (a) =>
+          !a.calendarSynced &&
+          a.status === 'upcoming' &&
+          (!hideExpired || !isDateStringExpired(a.startIso, a.endIso, todayStartMs))
+      ),
+    [agendas, hideExpired, todayStartMs]
   );
+
+  const expiredAgendaCount = useMemo(() => {
+    return agendas
+      .filter((a) => (typeFilter === 'all' ? true : a.agendaType === typeFilter))
+      .filter((a) => isDateStringExpired(a.startIso, a.endIso, todayStartMs)).length;
+  }, [agendas, typeFilter, todayStartMs]);
 
   const visibleAgendas = useMemo(() => {
     return agendas
       .filter((a) => (typeFilter === 'all' ? true : a.agendaType === typeFilter))
+      .filter((a) => (!hideExpired ? true : !isDateStringExpired(a.startIso, a.endIso, todayStartMs)))
       .sort((a, b) => new Date(a.startIso).getTime() - new Date(b.startIso).getTime());
-  }, [agendas, typeFilter]);
+  }, [agendas, typeFilter, hideExpired, todayStartMs]);
+
+  const visibleCalendarEvents = useMemo(() => {
+    if (!hideExpired) return calendarEvents;
+    return calendarEvents.filter(
+      (ev) => !isDateStringExpired(ev.startIso, ev.endIso, todayStartMs)
+    );
+  }, [calendarEvents, hideExpired, todayStartMs]);
 
   return (
     <section className="space-y-6">
@@ -131,47 +172,84 @@ export const AgendaBoard: React.FC<AgendaBoardProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl w-full sm:w-fit overflow-x-auto">
-          {(
-            [
-              { id: 'all', label: 'Semua' },
-              { id: 'interview', label: 'Interview' },
-              { id: 'online_test', label: 'Tes Online' },
-              { id: 'meeting', label: 'Meeting' },
-            ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setTypeFilter(tab.id)}
-              className={`min-h-[38px] px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-                typeFilter === tab.id
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl w-full sm:w-fit overflow-x-auto">
+            {(
+              [
+                { id: 'all', label: 'Semua' },
+                { id: 'interview', label: 'Interview' },
+                { id: 'online_test', label: 'Tes Online' },
+                { id: 'meeting', label: 'Meeting' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setTypeFilter(tab.id)}
+                className={`min-h-[38px] px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                  typeFilter === tab.id
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setHideExpired((prev) => !prev)}
+            className={`min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              hideExpired
+                ? 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
+                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            {hideExpired ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            <span>
+              {hideExpired
+                ? `Sembunyikan Kadaluarsa${expiredAgendaCount > 0 ? ` (${expiredAgendaCount})` : ''}`
+                : 'Menampilkan Semua Tanggal'}
+            </span>
+          </button>
         </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-8 bg-white border border-slate-200 rounded-2xl overflow-hidden">
           {visibleAgendas.length === 0 ? (
-            <div className="p-8 text-center space-y-2">
+            <div className="p-8 text-center space-y-3">
               <p className="text-sm font-semibold text-slate-900">
-                Belum ada agenda terjadwal
+                {hideExpired && expiredAgendaCount > 0
+                  ? `Semua ${expiredAgendaCount} agenda di kategori ini sudah kadaluarsa`
+                  : 'Belum ada agenda terjadwal'}
               </p>
               <p className="text-xs text-slate-500 max-w-md mx-auto">
-                Saat email atau pesan WhatsApp mengandung jadwal interview, tes online, atau
-                meeting, agenda akan muncul di sini secara otomatis.
+                {hideExpired && expiredAgendaCount > 0
+                  ? 'Agenda sebelum tanggal hari ini disembunyikan otomatis agar fokus pada jadwal aktif.'
+                  : 'Saat email atau pesan Telegram mengandung jadwal interview, tes online, atau meeting, agenda akan muncul di sini secara otomatis.'}
               </p>
+              {hideExpired && expiredAgendaCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setHideExpired(false)}
+                  className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>Tampilkan Agenda Kadaluarsa</span>
+                </button>
+              )}
             </div>
           ) : (
             <ul className="divide-y divide-slate-100">
-              {visibleAgendas.map((agenda) => (
-                <li key={agenda.id} className="p-4 sm:p-5 space-y-2.5">
+              {visibleAgendas.map((agenda) => {
+                const expired = isDateStringExpired(agenda.startIso, agenda.endIso, todayStartMs);
+                return (
+                <li
+                  key={agenda.id}
+                  className={`p-4 sm:p-5 space-y-2.5 ${expired ? 'bg-slate-50/70' : ''}`}
+                >
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
                     <span className="font-semibold text-blue-600">
                       {getAgendaTypeLabel(agenda.agendaType)}
@@ -192,6 +270,12 @@ export const AgendaBoard: React.FC<AgendaBoardProps> = ({
                       <>
                         <span aria-hidden="true">·</span>
                         <span className="text-slate-700 font-medium">Selesai</span>
+                      </>
+                    )}
+                    {expired && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-slate-500 font-medium">Kadaluarsa</span>
                       </>
                     )}
                   </div>
@@ -260,7 +344,8 @@ export const AgendaBoard: React.FC<AgendaBoardProps> = ({
                     </button>
                   </div>
                 </li>
-              ))}
+                );
+              })}
             </ul>
           )}
         </div>
@@ -277,13 +362,15 @@ export const AgendaBoard: React.FC<AgendaBoardProps> = ({
             <p className="text-xs text-slate-500 py-3">
               Hubungkan Google Calendar untuk melihat jadwal aktif Anda.
             </p>
-          ) : calendarEvents.length === 0 ? (
+          ) : visibleCalendarEvents.length === 0 ? (
             <p className="text-xs text-slate-500 py-3">
-              Belum ada acara kalender yang dimuat. Klik Muat Kalender di atas.
+              {calendarEvents.length > 0 && hideExpired
+                ? 'Tidak ada acara kalender aktif mulai hari ini.'
+                : 'Belum ada acara kalender yang dimuat. Klik Muat Kalender di atas.'}
             </p>
           ) : (
             <ul className="divide-y divide-slate-100">
-              {calendarEvents.map((ev) => (
+              {visibleCalendarEvents.map((ev) => (
                 <li key={ev.id} className="py-2.5 space-y-1">
                   <p className="text-xs font-semibold text-slate-900 truncate">{ev.summary}</p>
                   <p className="text-[11px] font-mono tabular-nums text-slate-500">

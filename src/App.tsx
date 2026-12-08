@@ -43,7 +43,9 @@ import {
   updateAgendaStatus,
   updateUserProfileSettings,
 } from './services/firestoreRepo';
+import { analyzeMessageLocally, generateDigestSummaryLocally } from './services/clientAnalyzer';
 import { enablePushNotifications, sendLocalPushReminder } from './services/pushClient';
+import { buildApiUrl, detectBackendAvailability } from './services/runtimeBackend';
 import {
   createGoogleCalendarEvent,
   fetchRecentGmailMessages,
@@ -115,7 +117,11 @@ function DashboardApp() {
       : 'unsupported'
   );
 
+  const [backendAvailable, setBackendAvailable] = useState(false);
+  const [backendChecked, setBackendChecked] = useState(false);
+
   const seenGmailIdsRef = useRef<Set<string>>(new Set());
+  const autoDigestDoneDatesRef = useRef<Set<string>>(new Set());
   const rulesRef = useRef<FilterRule[]>([]);
   rulesRef.current = rules;
 
@@ -127,6 +133,20 @@ function DashboardApp() {
     window.setTimeout(() => {
       setToastMessage((prev) => (prev === msg ? null : prev));
     }, 4500);
+  }, []);
+
+  // Probe whether Express backend is available (full-stack) or static hosting (e.g. GitHub Pages)
+  useEffect(() => {
+    let cancelled = false;
+    void detectBackendAvailability().then((available) => {
+      if (!cancelled) {
+        setBackendAvailable(available);
+        setBackendChecked(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Auth listener
@@ -155,55 +175,66 @@ function DashboardApp() {
 
     const unsubs: Array<() => void> = [];
 
-    void ensureUserProfile(user).then(async (loadedProfile) => {
-      if (cancelled) return;
-      unsubs.push(subscribeUserProfile(uid, setProfile));
-      unsubs.push(subscribeFilterRules(uid, setRules));
-      unsubs.push(
-        subscribeNotifications(uid, (items) => {
-          setNotifications(items);
-          for (const item of items) {
-            if (item.source === 'gmail') {
-              seenGmailIdsRef.current.add(item.externalId);
+    void ensureUserProfile(user)
+      .then(async (loadedProfile) => {
+        if (cancelled) return;
+        unsubs.push(subscribeUserProfile(uid, setProfile));
+        unsubs.push(subscribeFilterRules(uid, setRules));
+        unsubs.push(
+          subscribeNotifications(uid, (items) => {
+            setNotifications(items);
+            for (const item of items) {
+              if (item.source === 'gmail') {
+                seenGmailIdsRef.current.add(item.externalId);
+              }
             }
-          }
-        })
-      );
-      unsubs.push(subscribeAgendas(uid, setAgendas));
-      unsubs.push(subscribeDigests(uid, setDigests));
-
-      const idToken = await getFirebaseIdToken();
-      if (idToken) {
-        await fetch('/api/monitor/register', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Firebase-Id-Token': idToken,
-          },
-          body: JSON.stringify({
-            digestHour: loadedProfile.digestHour ?? 21,
-            digestMinute: loadedProfile.digestMinute ?? 0,
-            timezone: loadedProfile.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Jakarta',
-            telegramHandle: loadedProfile.telegramHandle || '',
-          }),
-        }).catch(() => undefined);
-
-        fetch('/api/telegram/status', {
-          headers: { 'X-Firebase-Id-Token': idToken },
-        })
-          .then((r) => (r.ok ? r.json() : null))
-          .then((status) => {
-            if (!cancelled && status) setTelegramBotStatus(status);
           })
-          .catch(() => undefined);
-      }
-    });
+        );
+        unsubs.push(subscribeAgendas(uid, setAgendas));
+        unsubs.push(subscribeDigests(uid, setDigests));
+
+        if (backendAvailable) {
+          const idToken = await getFirebaseIdToken();
+          if (idToken) {
+            await fetch(buildApiUrl('/api/monitor/register'), {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'X-Firebase-Id-Token': idToken,
+              },
+              body: JSON.stringify({
+                digestHour: loadedProfile.digestHour ?? 21,
+                digestMinute: loadedProfile.digestMinute ?? 0,
+                timezone:
+                  loadedProfile.timezone ||
+                  Intl.DateTimeFormat().resolvedOptions().timeZone ||
+                  'Asia/Jakarta',
+                telegramHandle: loadedProfile.telegramHandle || '',
+              }),
+            }).catch(() => undefined);
+
+            fetch(buildApiUrl('/api/telegram/status'), {
+              headers: { 'X-Firebase-Id-Token': idToken },
+            })
+              .then((r) => (r.ok ? r.json() : null))
+              .then((status) => {
+                if (!cancelled && status) setTelegramBotStatus(status);
+              })
+              .catch(() => undefined);
+          }
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          showToast(err instanceof Error ? err.message : 'Gagal memuat profil pengguna.');
+        }
+      });
 
     return () => {
       cancelled = true;
       unsubs.forEach((u) => u());
     };
-  }, [authReady, user]);
+  }, [authReady, user, backendAvailable, showToast]);
 
   // Persist incoming real-time WebSocket message to Firestore
   const persistIncomingEvent = useCallback(
@@ -220,6 +251,7 @@ function DashboardApp() {
         matchedRule: payload.analysis.matchedRule,
         category: payload.analysis.category,
         priority: payload.analysis.priority,
+        sentiment: payload.analysis.sentiment || 'neutral',
         isRead: false,
         hasSchedule: payload.analysis.hasSchedule,
         receivedAtIso: payload.receivedAtIso,
@@ -255,42 +287,50 @@ function DashboardApp() {
     [user, showToast]
   );
 
-  // Generate 9 PM Digest and store in Firestore
+  // Generate 9 PM Digest and store in Firestore (uses server Gemini when available, client fallback on static host)
   const generateDigestNow = useCallback(
     async (targetDate?: string) => {
       if (!user) return;
       setGeneratingDigest(true);
       try {
-        const idToken = await getFirebaseIdToken();
-        if (!idToken) throw new Error('Sesi login tidak ditemukan.');
-
         const digestDate = targetDate || new Date().toISOString().slice(0, 10);
         const currentAgendas = agendasRef.current.filter((a) => a.status !== 'missed');
+        const agendaPayload = currentAgendas.map((a) => ({
+          title: a.title,
+          companyOrHost: a.companyOrHost,
+          agendaType: a.agendaType,
+          startIso: a.startIso,
+          locationOrLink: a.locationOrLink,
+          notes: a.notes,
+        }));
 
-        const res = await fetch('/api/ai/generate-digest', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Firebase-Id-Token': idToken,
-          },
-          body: JSON.stringify({
-            digestDate,
-            agendas: currentAgendas.map((a) => ({
-              title: a.title,
-              companyOrHost: a.companyOrHost,
-              agendaType: a.agendaType,
-              startIso: a.startIso,
-              locationOrLink: a.locationOrLink,
-              notes: a.notes,
-            })),
-          }),
-        });
+        let summaryText: string | null = null;
+        if (backendAvailable) {
+          const idToken = await getFirebaseIdToken();
+          if (idToken) {
+            const res = await fetch(buildApiUrl('/api/ai/generate-digest'), {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'X-Firebase-Id-Token': idToken,
+              },
+              body: JSON.stringify({
+                digestDate,
+                agendas: agendaPayload,
+              }),
+            }).catch(() => null);
 
-        if (!res.ok) {
-          throw new Error('Gagal menyusun catatan jadwal otomatis.');
+            if (res?.ok) {
+              const json = (await res.json()) as { summaryText?: string };
+              if (json.summaryText) summaryText = json.summaryText;
+            }
+          }
         }
 
-        const { summaryText } = (await res.json()) as { summaryText: string };
+        if (!summaryText) {
+          summaryText = generateDigestSummaryLocally(agendaPayload, digestDate);
+        }
+
         await saveNightlyDigest(user.uid, {
           digestDate,
           generatedAtIso: new Date().toISOString(),
@@ -313,12 +353,35 @@ function DashboardApp() {
         setGeneratingDigest(false);
       }
     },
-    [user, showToast]
+    [user, backendAvailable, showToast]
   );
 
-  // Real-time WebSocket hook (VAPID-free instant notifications)
+  // Client-side 21:00 schedule guard (ensures automated digest works on static GitHub Pages too)
+  useEffect(() => {
+    if (!user) return;
+    const targetHour = profile?.digestHour ?? 21;
+    const targetMinute = profile?.digestMinute ?? 0;
+
+    const checkSchedule = () => {
+      const now = new Date();
+      if (now.getHours() !== targetHour || now.getMinutes() !== targetMinute) return;
+      const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      if (autoDigestDoneDatesRef.current.has(todayKey)) return;
+      if (digests.some((d) => d.digestDate === todayKey)) {
+        autoDigestDoneDatesRef.current.add(todayKey);
+        return;
+      }
+      autoDigestDoneDatesRef.current.add(todayKey);
+      void generateDigestNow(todayKey);
+    };
+
+    const timer = window.setInterval(checkSchedule, 30_000);
+    return () => window.clearInterval(timer);
+  }, [user, profile?.digestHour, profile?.digestMinute, digests, generateDigestNow]);
+
+  // Real-time WebSocket hook (VAPID-free instant notifications when backend is connected)
   const { connected: wsConnected } = useRealtimeSocket({
-    enabled: Boolean(user && authReady),
+    enabled: Boolean(user && authReady && backendAvailable),
     onIncomingNotification: (payload) => {
       void persistIncomingEvent(payload);
     },
@@ -338,9 +401,7 @@ function DashboardApp() {
 
     setSyncingGmail(true);
     try {
-      const idToken = await getFirebaseIdToken();
-      if (!idToken) return;
-
+      const idToken = backendAvailable ? await getFirebaseIdToken() : null;
       const messages = await fetchRecentGmailMessages(token, 8);
       let matchedCount = 0;
 
@@ -348,14 +409,43 @@ function DashboardApp() {
         if (seenGmailIdsRef.current.has(msg.externalId)) continue;
         seenGmailIdsRef.current.add(msg.externalId);
 
-        const res = await fetch('/api/ai/analyze-message', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Firebase-Id-Token': idToken,
-          },
-          body: JSON.stringify({
-            message: {
+        let analysis: AnalyzedIncomingResult | null = null;
+        if (backendAvailable && idToken) {
+          const res = await fetch(buildApiUrl('/api/ai/analyze-message'), {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Firebase-Id-Token': idToken,
+            },
+            body: JSON.stringify({
+              message: {
+                source: 'gmail',
+                externalId: msg.externalId,
+                sender: msg.sender,
+                senderHandle: msg.senderHandle,
+                subject: msg.subject,
+                body: msg.body,
+                receivedAtIso: msg.receivedAtIso,
+              },
+              rules: rulesRef.current.map((r) => ({
+                name: r.name,
+                channel: r.channel,
+                keywords: r.keywords,
+                category: r.category,
+                priority: r.priority,
+                isActive: r.isActive,
+              })),
+            }),
+          }).catch(() => null);
+
+          if (res?.ok) {
+            analysis = (await res.json()) as AnalyzedIncomingResult;
+          }
+        }
+
+        if (!analysis) {
+          analysis = analyzeMessageLocally(
+            {
               source: 'gmail',
               externalId: msg.externalId,
               sender: msg.sender,
@@ -364,19 +454,11 @@ function DashboardApp() {
               body: msg.body,
               receivedAtIso: msg.receivedAtIso,
             },
-            rules: rulesRef.current.map((r) => ({
-              name: r.name,
-              channel: r.channel,
-              keywords: r.keywords,
-              category: r.category,
-              priority: r.priority,
-              isActive: r.isActive,
-            })),
-          }),
-        });
+            rulesRef.current,
+            new Date().toISOString()
+          );
+        }
 
-        if (!res.ok) continue;
-        const analysis = (await res.json()) as AnalyzedIncomingResult;
         if (analysis.matchesFilter) {
           matchedCount += 1;
           const notifId = await saveFilteredNotification(user.uid, {
@@ -389,6 +471,7 @@ function DashboardApp() {
             matchedRule: analysis.matchedRule,
             category: analysis.category,
             priority: analysis.priority,
+            sentiment: analysis.sentiment || 'neutral',
             isRead: false,
             hasSchedule: analysis.hasSchedule,
             receivedAtIso: msg.receivedAtIso,
@@ -426,7 +509,7 @@ function DashboardApp() {
     } finally {
       setSyncingGmail(false);
     }
-  }, [accessToken, user, showToast]);
+  }, [accessToken, user, backendAvailable, showToast]);
 
   const refreshCalendarEvents = useCallback(async () => {
     const token = accessToken || getAccessToken();
@@ -567,7 +650,7 @@ function DashboardApp() {
       case 'delete_rule':
         return {
           title: 'Hapus Aturan Filter?',
-          description: 'Aturan ini tidak akan lagi memfilter email atau pesan WhatsApp baru.',
+          description: 'Aturan ini tidak akan lagi memfilter email atau pesan Telegram baru.',
           items: [confirmState.rule.name],
           confirmLabel: 'Hapus Aturan',
           tone: 'danger' as const,
@@ -635,8 +718,18 @@ function DashboardApp() {
           <div className="min-w-0">
             <p className="text-xs text-slate-500 truncate">
               {user.email} <span aria-hidden="true">·</span>{' '}
-              <span className={wsConnected ? 'text-emerald-700 font-medium' : 'text-amber-700'}>
-                {wsConnected ? 'Stream Real-Time Terhubung' : 'Menghubungkan Stream...'}
+              <span
+                className={
+                  wsConnected || (backendChecked && !backendAvailable)
+                    ? 'text-emerald-700 font-medium'
+                    : 'text-amber-700'
+                }
+              >
+                {wsConnected
+                  ? 'Stream Real-Time Terhubung'
+                  : backendChecked && !backendAvailable
+                    ? 'Mode Browser / GitHub Pages Aktif'
+                    : 'Menghubungkan Stream...'}
               </span>
               <span aria-hidden="true"> · </span>
               <span>
@@ -713,6 +806,7 @@ function DashboardApp() {
             rules={rules}
             profile={profile}
             pushPermission={pushPermission}
+            backendAvailable={backendAvailable}
             telegramBotStatus={telegramBotStatus}
             onCreateRule={async (rule) => {
               await createFilterRule(user.uid, rule);
@@ -729,16 +823,18 @@ function DashboardApp() {
               showToast(res.message);
             }}
             onSendTestPush={async () => {
-              const idToken = await getFirebaseIdToken();
-              if (idToken) {
-                await fetch('/api/push/test', {
-                  method: 'POST',
-                  headers: {
-                    'Content-Type': 'application/json',
-                    'X-Firebase-Id-Token': idToken,
-                  },
-                  body: JSON.stringify({}),
-                }).catch(() => undefined);
+              if (backendAvailable) {
+                const idToken = await getFirebaseIdToken();
+                if (idToken) {
+                  await fetch(buildApiUrl('/api/push/test'), {
+                    method: 'POST',
+                    headers: {
+                      'Content-Type': 'application/json',
+                      'X-Firebase-Id-Token': idToken,
+                    },
+                    body: JSON.stringify({}),
+                  }).catch(() => undefined);
+                }
               }
               await sendLocalPushReminder(
                 'Pengingat Jadwalin Aktif',
@@ -754,50 +850,84 @@ function DashboardApp() {
                 telegramHandle,
                 timezone: tz,
               });
-              const idToken = await getFirebaseIdToken();
-              if (idToken) {
-                await fetch('/api/monitor/register', {
-                  method: 'POST',
-                  headers: {
-                    'Content-Type': 'application/json',
-                    'X-Firebase-Id-Token': idToken,
-                  },
-                  body: JSON.stringify({
-                    digestHour: hour,
-                    digestMinute: minute,
-                    timezone: tz,
-                    telegramHandle,
-                  }),
-                });
+              if (backendAvailable) {
+                const idToken = await getFirebaseIdToken();
+                if (idToken) {
+                  await fetch(buildApiUrl('/api/monitor/register'), {
+                    method: 'POST',
+                    headers: {
+                      'Content-Type': 'application/json',
+                      'X-Firebase-Id-Token': idToken,
+                    },
+                    body: JSON.stringify({
+                      digestHour: hour,
+                      digestMinute: minute,
+                      timezone: tz,
+                      telegramHandle,
+                    }),
+                  }).catch(() => undefined);
+                }
               }
               showToast('Pengaturan pemantauan disimpan.');
             }}
             onIngestTelegramMessage={async (payload) => {
-              const idToken = await getFirebaseIdToken();
-              if (!idToken) throw new Error('Sesi login tidak ditemukan.');
-              const res = await fetch('/api/telegram/ingest', {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  'X-Firebase-Id-Token': idToken,
-                },
-                body: JSON.stringify({
-                  ...payload,
-                  rules: rules.map((r) => ({
-                    name: r.name,
-                    channel: r.channel,
-                    keywords: r.keywords,
-                    category: r.category,
-                    priority: r.priority,
-                    isActive: r.isActive,
-                  })),
-                }),
-              });
-              if (!res.ok) {
-                throw new Error('Gagal memproses pesan Telegram.');
+              if (backendAvailable) {
+                const idToken = await getFirebaseIdToken();
+                if (idToken) {
+                  const res = await fetch(buildApiUrl('/api/telegram/ingest'), {
+                    method: 'POST',
+                    headers: {
+                      'Content-Type': 'application/json',
+                      'X-Firebase-Id-Token': idToken,
+                    },
+                    body: JSON.stringify({
+                      ...payload,
+                      rules: rules.map((r) => ({
+                        name: r.name,
+                        channel: r.channel,
+                        keywords: r.keywords,
+                        category: r.category,
+                        priority: r.priority,
+                        isActive: r.isActive,
+                      })),
+                    }),
+                  }).catch(() => null);
+
+                  if (res?.ok) {
+                    const result = (await res.json()) as RealtimeIncomingPayload;
+                    await persistIncomingEvent(result);
+                    setActiveTab('monitor');
+                    return;
+                  }
+                }
               }
-              const result = (await res.json()) as RealtimeIncomingPayload;
-              await persistIncomingEvent(result);
+
+              const nowIso = new Date().toISOString();
+              const externalId = `tg_${Date.now()}`;
+              const subject = payload.body.split('\n')[0]?.slice(0, 120) || 'Pesan Telegram Baru';
+              const analysis = analyzeMessageLocally(
+                {
+                  source: 'telegram',
+                  externalId,
+                  sender: payload.sender,
+                  senderHandle: payload.senderHandle,
+                  subject,
+                  body: payload.body,
+                  receivedAtIso: nowIso,
+                },
+                rules,
+                nowIso
+              );
+              await persistIncomingEvent({
+                source: 'telegram',
+                externalId,
+                sender: payload.sender,
+                senderHandle: payload.senderHandle,
+                subject,
+                snippet: payload.body.slice(0, 900),
+                receivedAtIso: nowIso,
+                analysis,
+              });
               setActiveTab('monitor');
             }}
           />

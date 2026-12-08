@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Bell, Copy, Plus, Send, Trash2 } from 'lucide-react';
+import { buildApiUrl } from '../services/runtimeBackend';
 import type {
   FilterRule,
   MessageCategory,
@@ -12,6 +13,7 @@ interface RulesManagerProps {
   rules: FilterRule[];
   profile: UserProfile | null;
   pushPermission: string;
+  backendAvailable: boolean;
   telegramBotStatus: { botConfigured: boolean; botUsername: string | null } | null;
   onCreateRule: (rule: {
     name: string;
@@ -37,6 +39,7 @@ export const RulesManager: React.FC<RulesManagerProps> = ({
   rules,
   profile,
   pushPermission,
+  backendAvailable,
   telegramBotStatus,
   onCreateRule,
   onToggleRule,
@@ -72,10 +75,11 @@ export const RulesManager: React.FC<RulesManagerProps> = ({
     }
   }, [profile]);
 
-  const webhookUrl =
-    typeof window !== 'undefined'
-      ? `${window.location.origin}/api/webhooks/telegram`
-      : '/api/webhooks/telegram';
+  const webhookUrl = (() => {
+    const built = buildApiUrl('/api/webhooks/telegram');
+    if (built.startsWith('http')) return built;
+    return typeof window !== 'undefined' ? `${window.location.origin}${built}` : built;
+  })();
 
   const handleRuleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -413,29 +417,35 @@ export const RulesManager: React.FC<RulesManagerProps> = ({
                 Pemantauan Telegram (Tanpa Verifikasi)
               </h3>
               <span className="text-[11px] font-medium text-slate-600">
-                {telegramBotStatus?.botConfigured
-                  ? `Bot aktif ${telegramBotStatus.botUsername || ''}`
-                  : 'Mode Direct / Webhook'}
+                {!backendAvailable
+                  ? 'Mode Browser / GitHub Pages'
+                  : telegramBotStatus?.botConfigured
+                    ? `Bot aktif ${telegramBotStatus.botUsername || ''}`
+                    : 'Mode Direct / Webhook'}
               </span>
             </div>
             <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-              Pesan dari Bot Telegram (`TELEGRAM_BOT_TOKEN`) dipantau 24/7 otomatis lewat polling, atau arahkan webhook Telegram ke URL di bawah ini tanpa langkah verifikasi apa pun.
+              {backendAvailable
+                ? 'Pesan dari Bot Telegram (`TELEGRAM_BOT_TOKEN`) dipantau 24/7 otomatis lewat polling, atau arahkan webhook Telegram ke URL di bawah ini tanpa langkah verifikasi apa pun.'
+                : 'Pada hosting statis (GitHub Pages), Anda tetap dapat memproses pesan Telegram secara langsung lewat form di bawah ini atau menghubungkan server backend via VITE_API_BASE_URL.'}
             </p>
           </div>
 
-          <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
-            <code className="text-[11px] font-mono text-slate-700 truncate flex-1">
-              {webhookUrl}
-            </code>
-            <button
-              type="button"
-              onClick={() => void copyWebhook()}
-              className="min-h-[34px] px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1 shrink-0"
-            >
-              <Copy className="w-3.5 h-3.5" />
-              <span>{copiedWebhook ? 'Tersalin' : 'Salin'}</span>
-            </button>
-          </div>
+          {backendAvailable && (
+            <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+              <code className="text-[11px] font-mono text-slate-700 truncate flex-1">
+                {webhookUrl}
+              </code>
+              <button
+                type="button"
+                onClick={() => void copyWebhook()}
+                className="min-h-[34px] px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1 shrink-0"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>{copiedWebhook ? 'Tersalin' : 'Salin'}</span>
+              </button>
+            </div>
+          )}
 
           <form onSubmit={(e) => void handleTgSubmit(e)} className="space-y-3 pt-2 border-t border-slate-100">
             <div className="flex items-center justify-between gap-2">

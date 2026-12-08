@@ -3,6 +3,7 @@ export type RuleChannel = 'email' | 'telegram' | 'both';
 export type MessageCategory = 'interview' | 'meeting' | 'online_test' | 'urgent' | 'general';
 export type AgendaType = 'interview' | 'meeting' | 'online_test';
 export type PriorityLevel = 'high' | 'medium' | 'low';
+export type MessageSentiment = 'positive' | 'neutral' | 'urgent';
 export type AgendaStatus = 'upcoming' | 'completed' | 'missed';
 
 export interface UserProfile {
@@ -44,6 +45,7 @@ export interface FilteredNotification {
   matchedRule: string;
   category: MessageCategory;
   priority: PriorityLevel;
+  sentiment?: MessageSentiment;
   isRead: boolean;
   hasSchedule: boolean;
   receivedAtIso: string;
@@ -101,6 +103,7 @@ export interface AnalyzedIncomingResult {
   matchedRule: string;
   category: MessageCategory;
   priority: PriorityLevel;
+  sentiment: MessageSentiment;
   hasSchedule: boolean;
   agenda: {
     title: string;

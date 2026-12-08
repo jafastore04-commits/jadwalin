@@ -125,6 +125,17 @@ Pastikan file `firebase-applet-config.json` tersedia di root proyek dengan konfi
 
 ---
 
+## Deploy ke GitHub Pages
+
+Proyek ini sudah dilengkapi workflow `.github/workflows/static.yml` yang otomatis membangun bundle Vite (`dist/`) dengan base path repositori GitHub Pages:
+
+1. Push kode ke branch `main` di GitHub, lalu buka **Settings -> Pages -> Source: GitHub Actions**.
+2. Tambahkan domain GitHub Pages Anda (misalnya `<username>.github.io`) ke **Firebase Console -> Authentication -> Settings -> Authorized domains** agar login Google (`signInWithPopup`) berjalan tanpa error.
+3. Pada mode GitHub Pages (tanpa server Node.js), pemindaian Gmail, filter aturan, ekstraksi agenda, catatan 21:00, ekspor PDF, Push Notification browser, dan sinkronisasi Google Calendar berjalan langsung di browser.
+4. *(Opsional Full-Stack)* Jika ingin mengaktifkan polling Bot Telegram 24/7 dan analisis Gemini server-side, deploy `server.ts` ke layanan Node.js (Cloud Run/Render/Railway) lalu isi variabel GitHub Actions `VITE_API_BASE_URL` dengan URL backend tersebut.
+
+---
+
 ## Panduan Kolaborasi GitHub
 
 1. Fork atau buat branch baru dari `main`:
@@ -134,3 +145,4 @@ Pastikan file `firebase-applet-config.json` tersedia di root proyek dengan konfi
 2. Pastikan perubahan mematuhi skema di `firebase-blueprint.json` dan lolos `npm run lint` serta `npm run build`.
 3. Jangan pernah melakukan commit file `.env` atau kredensial rahasia ke repositori.
 4. Ajukan Pull Request dengan deskripsi ringkas perubahan dan langkah verifikasi.
+

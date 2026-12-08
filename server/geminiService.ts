@@ -19,11 +19,14 @@ export interface IncomingMessageInput {
   receivedAtIso: string;
 }
 
+export type MessageSentiment = 'positive' | 'neutral' | 'urgent';
+
 export interface AnalyzedMessageResult {
   matchesFilter: boolean;
   matchedRule: string;
   category: 'interview' | 'meeting' | 'online_test' | 'urgent' | 'general';
   priority: 'high' | 'medium' | 'low';
+  sentiment: MessageSentiment;
   hasSchedule: boolean;
   agenda: {
     title: string;
@@ -78,8 +81,9 @@ export async function analyzeIncomingMessage(
     `Instructions:`,
     `1. Determine if this message matches any active filter rule OR clearly contains an important job application update, meeting invitation, interview invitation, or online assessment/test.`,
     `2. Categorize into one of: interview, meeting, online_test, urgent, general.`,
-    `3. Determine if there is an actionable date/time schedule (hasSchedule=true) for a meeting, interview, or online test.`,
-    `4. If hasSchedule=true, extract startIso and endIso in valid ISO 8601 format with timezone offset (infer 60 minutes duration if end time is missing; if only a date is mentioned without time, default to 09:00 local time +07:00). Extract locationOrLink (Zoom/Google Meet/Hackerrank/Codility URL or physical address) and concise preparation notes in Indonesian.`,
+    `3. Analyze message sentiment and urgency into one of: positive (congratulations, lolos seleksi, offering, warm interview invite), neutral (informational notice, routine meeting), or urgent (tight deadline, reschedule, immediate confirmation/action needed today).`,
+    `4. Determine if there is an actionable date/time schedule (hasSchedule=true) for a meeting, interview, or online test.`,
+    `5. If hasSchedule=true, extract startIso and endIso in valid ISO 8601 format with timezone offset (infer 60 minutes duration if end time is missing; if only a date is mentioned without time, default to 09:00 local time +07:00). Extract locationOrLink (Zoom/Google Meet/Hackerrank/Codility URL or physical address) and concise preparation notes in Indonesian.`,
   ].join('\n');
 
   const response = await ai.models.generateContent({
@@ -103,6 +107,10 @@ export async function analyzeIncomingMessage(
             type: Type.STRING,
             enum: ['high', 'medium', 'low'],
           },
+          sentiment: {
+            type: Type.STRING,
+            enum: ['positive', 'neutral', 'urgent'],
+          },
           hasSchedule: { type: Type.BOOLEAN },
           title: { type: Type.STRING },
           companyOrHost: { type: Type.STRING },
@@ -115,7 +123,7 @@ export async function analyzeIncomingMessage(
           locationOrLink: { type: Type.STRING },
           notes: { type: Type.STRING },
         },
-        required: ['matchesFilter', 'matchedRule', 'category', 'priority', 'hasSchedule'],
+        required: ['matchesFilter', 'matchedRule', 'category', 'priority', 'sentiment', 'hasSchedule'],
       },
     },
   });
@@ -125,6 +133,7 @@ export async function analyzeIncomingMessage(
     matchedRule?: string;
     category?: 'interview' | 'meeting' | 'online_test' | 'urgent' | 'general';
     priority?: 'high' | 'medium' | 'low';
+    sentiment?: MessageSentiment;
     hasSchedule?: boolean;
     title?: string;
     companyOrHost?: string;
@@ -136,11 +145,20 @@ export async function analyzeIncomingMessage(
   };
 
   const hasSchedule = Boolean(parsed.hasSchedule && parsed.startIso);
+  const resolvedPriority = parsed.priority ?? (hasSchedule ? 'high' : 'medium');
+  const resolvedSentiment: MessageSentiment =
+    parsed.sentiment === 'positive' || parsed.sentiment === 'neutral' || parsed.sentiment === 'urgent'
+      ? parsed.sentiment
+      : parsed.category === 'urgent' || resolvedPriority === 'high'
+        ? 'urgent'
+        : 'neutral';
+
   return {
     matchesFilter: Boolean(parsed.matchesFilter || hasSchedule),
     matchedRule: (parsed.matchedRule || 'Jadwal Terdeteksi').slice(0, 100),
     category: parsed.category ?? 'general',
-    priority: parsed.priority ?? (hasSchedule ? 'high' : 'medium'),
+    priority: resolvedPriority,
+    sentiment: resolvedSentiment,
     hasSchedule,
     agenda: hasSchedule
       ? {

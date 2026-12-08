@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AnalyzedIncomingResult, NotificationSource } from '../types/monitoring';
 import { getFirebaseIdToken } from '../services/firebase';
+import { buildWsUrl } from '../services/runtimeBackend';
 
 export interface RealtimeIncomingPayload {
   source: NotificationSource;
@@ -62,8 +63,8 @@ export function useRealtimeSocket({
       const idToken = await getFirebaseIdToken().catch(() => null);
       if (!idToken || disposed) return;
 
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const wsUrl = `${protocol}//${window.location.host}/ws?token=${encodeURIComponent(idToken)}`;
+      const wsUrl = buildWsUrl(idToken);
+      if (!wsUrl) return;
       ws = new WebSocket(wsUrl);
 
       ws.onopen = () => {

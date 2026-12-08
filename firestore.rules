@@ -87,8 +87,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'source', 'externalId', 'sender', 'senderHandle', 'subject',
-          'snippet', 'matchedRule', 'category', 'priority', 'isRead', 'hasSchedule',
-          'receivedAtIso', 'createdAt', 'updatedAt'
+          'snippet', 'matchedRule', 'category', 'priority', 'sentiment', 'isRead',
+          'hasSchedule', 'receivedAtIso', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
         && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
@@ -101,6 +101,7 @@ service cloud.firestore {
         && data.matchedRule is string && data.matchedRule.size() <= 100
         && data.category in ['interview', 'meeting', 'online_test', 'urgent', 'general']
         && data.priority in ['high', 'medium', 'low']
+        && (!('sentiment' in data) || data.sentiment in ['positive', 'neutral', 'urgent'])
         && data.isRead is bool
         && data.hasSchedule is bool
         && data.receivedAtIso is string && data.receivedAtIso.size() >= 1 && data.receivedAtIso.size() <= 64
@@ -231,7 +232,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && (
             incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'updatedAt']) ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['hasSchedule', 'category', 'priority', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['hasSchedule', 'category', 'priority', 'sentiment', 'updatedAt'])
           );
         allow delete: if isValidId(userId) && isValidId(notificationId) && isOwner(userId) && existing().ownerId == request.auth.uid;
       }

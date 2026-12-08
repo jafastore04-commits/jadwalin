@@ -7,7 +7,25 @@ import {
   type User,
 } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+import firebaseConfigJson from '../../firebase-applet-config.json';
+
+const firebaseConfig = {
+  apiKey: (import.meta.env.VITE_FIREBASE_API_KEY as string | undefined) || firebaseConfigJson.apiKey,
+  authDomain:
+    (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN as string | undefined) || firebaseConfigJson.authDomain,
+  projectId:
+    (import.meta.env.VITE_FIREBASE_PROJECT_ID as string | undefined) || firebaseConfigJson.projectId,
+  storageBucket:
+    (import.meta.env.VITE_FIREBASE_STORAGE_BUCKET as string | undefined) ||
+    firebaseConfigJson.storageBucket,
+  messagingSenderId:
+    (import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID as string | undefined) ||
+    firebaseConfigJson.messagingSenderId,
+  appId: (import.meta.env.VITE_FIREBASE_APP_ID as string | undefined) || firebaseConfigJson.appId,
+  firestoreDatabaseId:
+    (import.meta.env.VITE_FIREBASE_DATABASE_ID as string | undefined) ||
+    firebaseConfigJson.firestoreDatabaseId,
+};
 
 export const WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/gmail.readonly',
@@ -15,7 +33,9 @@ export const WORKSPACE_SCOPES = [
 ] as const;
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = firebaseConfig.firestoreDatabaseId
+  ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
+  : getFirestore(app);
 export const auth = getAuth(app);
 
 const provider = new GoogleAuthProvider();
@@ -95,16 +115,39 @@ void testConnection();
 export function initAuth(
   onAuthReady: (user: User | null, accessToken: string | null) => void
 ) {
-  return onAuthStateChanged(auth, (user) => {
-    if (!user) {
-      cachedAccessToken = null;
+  let settled = false;
+  const fallbackTimer = window.setTimeout(() => {
+    if (!settled) {
+      settled = true;
+      onAuthReady(auth.currentUser, cachedAccessToken);
+    }
+  }, 3000);
+
+  const unsub = onAuthStateChanged(
+    auth,
+    (user) => {
+      settled = true;
+      window.clearTimeout(fallbackTimer);
+      if (!user) {
+        cachedAccessToken = null;
+        onAuthReady(null, null);
+        return;
+      }
+      if (!isSigningIn) {
+        onAuthReady(user, cachedAccessToken);
+      }
+    },
+    () => {
+      settled = true;
+      window.clearTimeout(fallbackTimer);
       onAuthReady(null, null);
-      return;
     }
-    if (!isSigningIn) {
-      onAuthReady(user, cachedAccessToken);
-    }
-  });
+  );
+
+  return () => {
+    window.clearTimeout(fallbackTimer);
+    unsub();
+  };
 }
 
 export async function googleSignIn(): Promise<{ user: User; accessToken: string }> {
@@ -117,6 +160,21 @@ export async function googleSignIn(): Promise<{ user: User; accessToken: string 
     }
     cachedAccessToken = credential.accessToken;
     return { user: result.user, accessToken: cachedAccessToken };
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/unauthorized-domain') {
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'domain ini';
+      throw new Error(
+        `Domain "${host}" belum terdaftar di Firebase Authorized Domains. Tambahkan "${host}" di Firebase Console -> Authentication -> Settings -> Authorized domains.`
+      );
+    }
+    if (code === 'auth/popup-blocked') {
+      throw new Error('Popup login Google diblokir browser. Izinkan popup untuk situs ini lalu coba lagi.');
+    }
+    if (code === 'auth/popup-closed-by-user') {
+      throw new Error('Jendela login Google ditutup sebelum proses selesai.');
+    }
+    throw err;
   } finally {
     isSigningIn = false;
   }

@@ -274,6 +274,7 @@ export async function saveFilteredNotification(
       matchedRule: (notif.matchedRule || 'Filter').slice(0, 100),
       category: notif.category,
       priority: notif.priority,
+      sentiment: notif.sentiment || 'neutral',
       isRead: Boolean(notif.isRead),
       hasSchedule: Boolean(notif.hasSchedule),
       receivedAtIso: notif.receivedAtIso.slice(0, 64),
