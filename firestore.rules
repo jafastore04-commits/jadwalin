@@ -1,0 +1,291 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Helper Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function hasValidUserParent(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // Entity Validators
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'digestHour', 'digestMinute',
+          'autoCalendarSync', 'pushEnabled', 'telegramHandle', 'timezone',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'digestHour', 'digestMinute',
+          'autoCalendarSync', 'pushEnabled', 'telegramHandle', 'timezone',
+          'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && data.uid == request.auth.uid
+        && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.digestHour is int && data.digestHour >= 0 && data.digestHour <= 23
+        && data.digestMinute is int && data.digestMinute >= 0 && data.digestMinute <= 59
+        && data.autoCalendarSync is bool
+        && data.pushEnabled is bool
+        && data.telegramHandle is string && data.telegramHandle.size() <= 64
+        && data.timezone is string && data.timezone.size() >= 1 && data.timezone.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFilterRule(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'channel', 'keywords', 'category', 'priority',
+          'isActive', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'channel', 'keywords', 'category', 'priority',
+          'isActive', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.channel in ['email', 'telegram', 'both']
+        && data.keywords is list && data.keywords.size() >= 1 && data.keywords.size() <= 10
+        && data.keywords[0] is string && data.keywords[0].size() >= 1 && data.keywords[0].size() <= 60
+        && data.category in ['interview', 'meeting', 'online_test', 'urgent', 'general']
+        && data.priority in ['high', 'medium', 'low']
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFilteredNotification(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'source', 'externalId', 'sender', 'senderHandle', 'subject',
+          'snippet', 'matchedRule', 'category', 'priority', 'isRead', 'hasSchedule',
+          'receivedAtIso', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'source', 'externalId', 'sender', 'senderHandle', 'subject',
+          'snippet', 'matchedRule', 'category', 'priority', 'isRead', 'hasSchedule',
+          'receivedAtIso', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.source in ['gmail', 'telegram']
+        && data.externalId is string && data.externalId.size() >= 1 && data.externalId.size() <= 200
+        && data.sender is string && data.sender.size() >= 1 && data.sender.size() <= 200
+        && data.senderHandle is string && data.senderHandle.size() <= 200
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 300
+        && data.snippet is string && data.snippet.size() <= 1000
+        && data.matchedRule is string && data.matchedRule.size() <= 100
+        && data.category in ['interview', 'meeting', 'online_test', 'urgent', 'general']
+        && data.priority in ['high', 'medium', 'low']
+        && data.isRead is bool
+        && data.hasSchedule is bool
+        && data.receivedAtIso is string && data.receivedAtIso.size() >= 1 && data.receivedAtIso.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAgendaItem(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'source', 'sourceNotificationId', 'title', 'companyOrHost',
+          'agendaType', 'startIso', 'endIso', 'locationOrLink', 'notes', 'status',
+          'calendarSynced', 'calendarEventId', 'reminderSent', 'digestDate',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'source', 'sourceNotificationId', 'title', 'companyOrHost',
+          'agendaType', 'startIso', 'endIso', 'locationOrLink', 'notes', 'status',
+          'calendarSynced', 'calendarEventId', 'reminderSent', 'digestDate',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.source in ['gmail', 'telegram', 'manual']
+        && data.sourceNotificationId is string && data.sourceNotificationId.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
+        && data.companyOrHost is string && data.companyOrHost.size() >= 1 && data.companyOrHost.size() <= 160
+        && data.agendaType in ['interview', 'meeting', 'online_test']
+        && data.startIso is string && data.startIso.size() >= 1 && data.startIso.size() <= 64
+        && data.endIso is string && data.endIso.size() >= 1 && data.endIso.size() <= 64
+        && data.locationOrLink is string && data.locationOrLink.size() <= 500
+        && data.notes is string && data.notes.size() <= 1500
+        && data.status in ['upcoming', 'completed', 'missed']
+        && data.calendarSynced is bool
+        && data.calendarEventId is string && data.calendarEventId.size() <= 200
+        && data.reminderSent is bool
+        && data.digestDate is string && data.digestDate.size() >= 1 && data.digestDate.size() <= 16
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNightlyDigest(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'digestDate', 'generatedAtIso', 'summaryText',
+          'totalAgendas', 'interviewCount', 'meetingCount', 'testCount',
+          'agendaIds', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'digestDate', 'generatedAtIso', 'summaryText',
+          'totalAgendas', 'interviewCount', 'meetingCount', 'testCount',
+          'agendaIds', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.digestDate is string && data.digestDate.size() >= 1 && data.digestDate.size() <= 16
+        && data.generatedAtIso is string && data.generatedAtIso.size() >= 1 && data.generatedAtIso.size() <= 64
+        && data.summaryText is string && data.summaryText.size() >= 1 && data.summaryText.size() <= 3000
+        && data.totalAgendas is int && data.totalAgendas >= 0 && data.totalAgendas <= 500
+        && data.interviewCount is int && data.interviewCount >= 0 && data.interviewCount <= 500
+        && data.meetingCount is int && data.meetingCount >= 0 && data.meetingCount <= 500
+        && data.testCount is int && data.testCount >= 0 && data.testCount <= 500
+        && data.agendaIds is list && data.agendaIds.size() <= 50
+        && (data.agendaIds.size() == 0 || (data.agendaIds[0] is string && data.agendaIds[0].size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Users Collection (PII strictly owner-only)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'digestHour', 'digestMinute', 'autoCalendarSync',
+          'pushEnabled', 'telegramHandle', 'timezone', 'updatedAt'
+        ]);
+      allow delete: if false;
+
+      // Filter Rules Subcollection
+      match /filterRules/{ruleId} {
+        allow get: if isValidId(userId) && isValidId(ruleId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(ruleId)
+          && isOwner(userId)
+          && isValidFilterRule(incoming(), userId)
+          && hasValidUserParent(userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(ruleId)
+          && isOwner(userId)
+          && isValidFilterRule(incoming(), userId)
+          && hasValidUserParent(userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['isActive', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'channel', 'keywords', 'category', 'priority', 'isActive', 'updatedAt'])
+          );
+        allow delete: if isValidId(userId) && isValidId(ruleId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+      }
+
+      // Filtered Notifications Subcollection
+      match /notifications/{notificationId} {
+        allow get: if isValidId(userId) && isValidId(notificationId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(notificationId)
+          && isOwner(userId)
+          && isValidFilteredNotification(incoming(), userId)
+          && hasValidUserParent(userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(notificationId)
+          && isOwner(userId)
+          && isValidFilteredNotification(incoming(), userId)
+          && hasValidUserParent(userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['hasSchedule', 'category', 'priority', 'updatedAt'])
+          );
+        allow delete: if isValidId(userId) && isValidId(notificationId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+      }
+
+      // Extracted Agendas Subcollection
+      match /agendas/{agendaId} {
+        allow get: if isValidId(userId) && isValidId(agendaId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(agendaId)
+          && isOwner(userId)
+          && isValidAgendaItem(incoming(), userId)
+          && hasValidUserParent(userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(agendaId)
+          && isOwner(userId)
+          && isValidAgendaItem(incoming(), userId)
+          && hasValidUserParent(userId)
+          && existing().status != 'completed'
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['calendarSynced', 'calendarEventId', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['reminderSent', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'companyOrHost', 'agendaType', 'startIso', 'endIso', 'locationOrLink', 'notes', 'updatedAt'])
+          );
+        allow delete: if isValidId(userId) && isValidId(agendaId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+      }
+
+      // Automated 9 PM Digests Subcollection
+      match /digests/{digestId} {
+        allow get: if isValidId(userId) && isValidId(digestId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(digestId)
+          && isOwner(userId)
+          && isValidNightlyDigest(incoming(), userId)
+          && hasValidUserParent(userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(digestId)
+          && isOwner(userId)
+          && isValidNightlyDigest(incoming(), userId)
+          && hasValidUserParent(userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'generatedAtIso', 'summaryText', 'totalAgendas', 'interviewCount',
+            'meetingCount', 'testCount', 'agendaIds', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(digestId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

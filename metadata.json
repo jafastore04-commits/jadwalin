@@ -1,0 +1,6 @@
+{
+  "name": "Jadwalin",
+  "description": "24/7 real-time Email & Telegram notification monitor with automated 9 PM job-seeker schedule digests, PDF export, push reminders, and Google Calendar sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

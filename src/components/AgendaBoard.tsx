@@ -1,0 +1,300 @@
+import React, { useMemo, useState } from 'react';
+import {
+  CalendarCheck,
+  CalendarPlus,
+  CheckCircle2,
+  ExternalLink,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react';
+import type { AgendaItem, AgendaType, CalendarEventSummary } from '../types/monitoring';
+
+interface AgendaBoardProps {
+  agendas: AgendaItem[];
+  calendarEvents: CalendarEventSummary[];
+  hasWorkspaceToken: boolean;
+  syncingCalendar: boolean;
+  onRefreshCalendar: () => void;
+  onReconnectWorkspace: () => void;
+  onRequestSyncAgenda: (agenda: AgendaItem) => void;
+  onRequestSyncAll: (unsynced: AgendaItem[]) => void;
+  onRequestCompleteAgenda: (agenda: AgendaItem) => void;
+  onRequestDeleteAgenda: (agenda: AgendaItem) => void;
+}
+
+function formatAgendaWindow(startIso: string, endIso: string): string {
+  try {
+    const start = new Date(startIso);
+    const end = new Date(endIso);
+    const dateFmt = new Intl.DateTimeFormat('id-ID', {
+      weekday: 'short',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    }).format(start);
+    const timeFmt = new Intl.DateTimeFormat('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    return `${dateFmt}, ${timeFmt.format(start)}–${timeFmt.format(end)}`;
+  } catch {
+    return `${startIso} - ${endIso}`;
+  }
+}
+
+function isSafeHttpUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'http:' || u.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function getAgendaTypeLabel(type: AgendaType): string {
+  if (type === 'interview') return 'Interview';
+  if (type === 'online_test') return 'Tes Online';
+  return 'Meeting';
+}
+
+export const AgendaBoard: React.FC<AgendaBoardProps> = ({
+  agendas,
+  calendarEvents,
+  hasWorkspaceToken,
+  syncingCalendar,
+  onRefreshCalendar,
+  onReconnectWorkspace,
+  onRequestSyncAgenda,
+  onRequestSyncAll,
+  onRequestCompleteAgenda,
+  onRequestDeleteAgenda,
+}) => {
+  const [typeFilter, setTypeFilter] = useState<'all' | AgendaType>('all');
+
+  const unsyncedAgendas = useMemo(
+    () => agendas.filter((a) => !a.calendarSynced && a.status === 'upcoming'),
+    [agendas]
+  );
+
+  const visibleAgendas = useMemo(() => {
+    return agendas
+      .filter((a) => (typeFilter === 'all' ? true : a.agendaType === typeFilter))
+      .sort((a, b) => new Date(a.startIso).getTime() - new Date(b.startIso).getTime());
+  }, [agendas, typeFilter]);
+
+  return (
+    <section className="space-y-6">
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">
+              Agenda Meeting, Interview & Tes Online
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Jadwal otomatis terekstrak dari Email dan Telegram, siap disinkronkan ke Google Calendar
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {hasWorkspaceToken ? (
+              <>
+                <button
+                  type="button"
+                  onClick={onRefreshCalendar}
+                  disabled={syncingCalendar}
+                  className="min-h-[44px] inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 transition-colors whitespace-nowrap"
+                >
+                  <RefreshCw className={`w-4 h-4 ${syncingCalendar ? 'animate-spin' : ''}`} />
+                  <span>Muat Kalender</span>
+                </button>
+                {unsyncedAgendas.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onRequestSyncAll(unsyncedAgendas)}
+                    disabled={syncingCalendar}
+                    className="min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-60 transition-colors whitespace-nowrap"
+                  >
+                    <CalendarPlus className="w-4 h-4" />
+                    <span>Sinkronkan Semua ({unsyncedAgendas.length})</span>
+                  </button>
+                )}
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={onReconnectWorkspace}
+                className="min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 transition-colors whitespace-nowrap"
+              >
+                <CalendarPlus className="w-4 h-4" />
+                <span>Hubungkan Google Calendar</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl w-full sm:w-fit overflow-x-auto">
+          {(
+            [
+              { id: 'all', label: 'Semua' },
+              { id: 'interview', label: 'Interview' },
+              { id: 'online_test', label: 'Tes Online' },
+              { id: 'meeting', label: 'Meeting' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setTypeFilter(tab.id)}
+              className={`min-h-[38px] px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                typeFilter === tab.id
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="lg:col-span-8 bg-white border border-slate-200 rounded-2xl overflow-hidden">
+          {visibleAgendas.length === 0 ? (
+            <div className="p-8 text-center space-y-2">
+              <p className="text-sm font-semibold text-slate-900">
+                Belum ada agenda terjadwal
+              </p>
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
+                Saat email atau pesan WhatsApp mengandung jadwal interview, tes online, atau
+                meeting, agenda akan muncul di sini secara otomatis.
+              </p>
+            </div>
+          ) : (
+            <ul className="divide-y divide-slate-100">
+              {visibleAgendas.map((agenda) => (
+                <li key={agenda.id} className="p-4 sm:p-5 space-y-2.5">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
+                    <span className="font-semibold text-blue-600">
+                      {getAgendaTypeLabel(agenda.agendaType)}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-medium text-slate-700">{agenda.companyOrHost}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{agenda.source.toUpperCase()}</span>
+                    <span aria-hidden="true">·</span>
+                    <span
+                      className={
+                        agenda.calendarSynced ? 'text-emerald-700 font-medium' : 'text-amber-700'
+                      }
+                    >
+                      {agenda.calendarSynced ? 'Tersinkron Kalender' : 'Belum Sinkron'}
+                    </span>
+                    {agenda.status === 'completed' && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-slate-700 font-medium">Selesai</span>
+                      </>
+                    )}
+                  </div>
+
+                  <h3 className="text-sm sm:text-base font-semibold text-slate-900">
+                    {agenda.title}
+                  </h3>
+
+                  <p className="text-xs font-mono tabular-nums text-slate-700">
+                    {formatAgendaWindow(agenda.startIso, agenda.endIso)}
+                  </p>
+
+                  {agenda.locationOrLink && (
+                    <div className="text-xs text-slate-600 break-all">
+                      {isSafeHttpUrl(agenda.locationOrLink) ? (
+                        <a
+                          href={agenda.locationOrLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-blue-600 hover:underline font-medium"
+                        >
+                          <span>Buka Tautan Pertemuan / Tes</span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                      ) : (
+                        <span>Lokasi: {agenda.locationOrLink}</span>
+                      )}
+                    </div>
+                  )}
+
+                  {agenda.notes && (
+                    <p className="text-xs text-slate-600 leading-relaxed">{agenda.notes}</p>
+                  )}
+
+                  <div className="pt-1 flex flex-wrap items-center gap-2">
+                    {!agenda.calendarSynced && agenda.status !== 'completed' && (
+                      <button
+                        type="button"
+                        onClick={() => onRequestSyncAgenda(agenda)}
+                        disabled={!hasWorkspaceToken || syncingCalendar}
+                        className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50 transition-colors whitespace-nowrap"
+                      >
+                        <CalendarCheck className="w-3.5 h-3.5" />
+                        <span>Sinkronkan ke Kalender</span>
+                      </button>
+                    )}
+
+                    {agenda.status !== 'completed' && (
+                      <button
+                        type="button"
+                        onClick={() => onRequestCompleteAgenda(agenda)}
+                        className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Tandai Selesai</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => onRequestDeleteAgenda(agenda)}
+                      className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors whitespace-nowrap"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Hapus</span>
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <aside className="lg:col-span-4 bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
+          <h3 className="text-sm font-semibold text-slate-900">
+            Agenda di Google Calendar
+          </h3>
+          <p className="text-xs text-slate-500">
+            Jadwal aktif di kalender utama Anda agar tetap sinkron di semua perangkat
+          </p>
+
+          {!hasWorkspaceToken ? (
+            <p className="text-xs text-slate-500 py-3">
+              Hubungkan Google Calendar untuk melihat jadwal aktif Anda.
+            </p>
+          ) : calendarEvents.length === 0 ? (
+            <p className="text-xs text-slate-500 py-3">
+              Belum ada acara kalender yang dimuat. Klik Muat Kalender di atas.
+            </p>
+          ) : (
+            <ul className="divide-y divide-slate-100">
+              {calendarEvents.map((ev) => (
+                <li key={ev.id} className="py-2.5 space-y-1">
+                  <p className="text-xs font-semibold text-slate-900 truncate">{ev.summary}</p>
+                  <p className="text-[11px] font-mono tabular-nums text-slate-500">
+                    {formatAgendaWindow(ev.startIso, ev.endIso)}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </aside>
+      </div>
+    </section>
+  );
+};

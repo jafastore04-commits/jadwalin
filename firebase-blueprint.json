@@ -1,0 +1,407 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user monitoring settings and preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "digestHour": {
+          "type": "integer"
+        },
+        "digestMinute": {
+          "type": "integer"
+        },
+        "autoCalendarSync": {
+          "type": "boolean"
+        },
+        "pushEnabled": {
+          "type": "boolean"
+        },
+        "telegramHandle": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "timezone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "digestHour",
+        "digestMinute",
+        "autoCalendarSync",
+        "pushEnabled",
+        "telegramHandle",
+        "timezone",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FilterRule": {
+      "title": "FilterRule",
+      "description": "Real-time notification filter rule for Gmail and Telegram.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["email", "telegram", "both"]
+        },
+        "keywords": {
+          "type": "array"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["interview", "meeting", "online_test", "urgent", "general"]
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["high", "medium", "low"]
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "channel",
+        "keywords",
+        "category",
+        "priority",
+        "isActive",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FilteredNotification": {
+      "title": "FilteredNotification",
+      "description": "Filtered notification ingested from Gmail or Telegram.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "source": {
+          "type": "string",
+          "enum": ["gmail", "telegram"]
+        },
+        "externalId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "sender": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "senderHandle": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "snippet": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "matchedRule": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "category": {
+          "type": "string",
+          "enum": ["interview", "meeting", "online_test", "urgent", "general"]
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["high", "medium", "low"]
+        },
+        "isRead": {
+          "type": "boolean"
+        },
+        "hasSchedule": {
+          "type": "boolean"
+        },
+        "receivedAtIso": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "source",
+        "externalId",
+        "sender",
+        "senderHandle",
+        "subject",
+        "snippet",
+        "matchedRule",
+        "category",
+        "priority",
+        "isRead",
+        "hasSchedule",
+        "receivedAtIso",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AgendaItem": {
+      "title": "AgendaItem",
+      "description": "Extracted meeting, interview, or online test schedule item.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "source": {
+          "type": "string",
+          "enum": ["gmail", "telegram", "manual"]
+        },
+        "sourceNotificationId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "companyOrHost": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "agendaType": {
+          "type": "string",
+          "enum": ["interview", "meeting", "online_test"]
+        },
+        "startIso": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "endIso": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "locationOrLink": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["upcoming", "completed", "missed"]
+        },
+        "calendarSynced": {
+          "type": "boolean"
+        },
+        "calendarEventId": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "reminderSent": {
+          "type": "boolean"
+        },
+        "digestDate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "source",
+        "sourceNotificationId",
+        "title",
+        "companyOrHost",
+        "agendaType",
+        "startIso",
+        "endIso",
+        "locationOrLink",
+        "notes",
+        "status",
+        "calendarSynced",
+        "calendarEventId",
+        "reminderSent",
+        "digestDate",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "NightlyDigest": {
+      "title": "NightlyDigest",
+      "description": "Automated 9 PM schedule note summarizing identified agendas for PDF export.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "digestDate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16
+        },
+        "generatedAtIso": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "summaryText": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 3000
+        },
+        "totalAgendas": {
+          "type": "integer"
+        },
+        "interviewCount": {
+          "type": "integer"
+        },
+        "meetingCount": {
+          "type": "integer"
+        },
+        "testCount": {
+          "type": "integer"
+        },
+        "agendaIds": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "digestDate",
+        "generatedAtIso",
+        "summaryText",
+        "totalAgendas",
+        "interviewCount",
+        "meetingCount",
+        "testCount",
+        "agendaIds",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Private user profile and 24/7 monitoring preferences."
+    },
+    "/users/{userId}/filterRules/{ruleId}": {
+      "schema": {
+        "$ref": "#/entities/FilterRule"
+      },
+      "description": "User-configured notification filtering rules."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": {
+        "$ref": "#/entities/FilteredNotification"
+      },
+      "description": "Filtered Gmail and Telegram notification logs."
+    },
+    "/users/{userId}/agendas/{agendaId}": {
+      "schema": {
+        "$ref": "#/entities/AgendaItem"
+      },
+      "description": "Extracted schedules for meetings, interviews, and online tests."
+    },
+    "/users/{userId}/digests/{digestId}": {
+      "schema": {
+        "$ref": "#/entities/NightlyDigest"
+      },
+      "description": "Daily 9 PM automated schedule digests."
+    }
+  }
+}
