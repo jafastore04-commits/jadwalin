@@ -28,6 +28,8 @@ interface RulesManagerProps {
   onEnablePush: () => Promise<void>;
   onSendTestPush: () => Promise<void>;
   onUpdateDigestSchedule: (hour: number, minute: number, telegramHandle: string) => Promise<void>;
+  onSaveWebhookUrl: (webhookUrl: string) => Promise<void>;
+  onTestWebhookUrl: (webhookUrl: string) => Promise<void>;
   onIngestTelegramMessage: (payload: {
     sender: string;
     senderHandle: string;
@@ -47,6 +49,8 @@ export const RulesManager: React.FC<RulesManagerProps> = ({
   onEnablePush,
   onSendTestPush,
   onUpdateDigestSchedule,
+  onSaveWebhookUrl,
+  onTestWebhookUrl,
   onIngestTelegramMessage,
 }) => {
   const [name, setName] = useState('');
@@ -59,7 +63,11 @@ export const RulesManager: React.FC<RulesManagerProps> = ({
   const [digestHour, setDigestHour] = useState(profile?.digestHour ?? 21);
   const [digestMinute, setDigestMinute] = useState(profile?.digestMinute ?? 0);
   const [telegramHandle, setTelegramHandle] = useState(profile?.telegramHandle ?? '');
+  const [webhookUrlInput, setWebhookUrlInput] = useState(profile?.webhookUrl ?? '');
   const [savingPrefs, setSavingPrefs] = useState(false);
+  const [savingWebhook, setSavingWebhook] = useState(false);
+  const [testingWebhook, setTestingWebhook] = useState(false);
+  const [webhookStatusMsg, setWebhookStatusMsg] = useState<string | null>(null);
 
   const [tgSender, setTgSender] = useState('');
   const [tgUsername, setTgUsername] = useState('');
@@ -72,11 +80,15 @@ export const RulesManager: React.FC<RulesManagerProps> = ({
       setDigestHour(profile.digestHour);
       setDigestMinute(profile.digestMinute);
       setTelegramHandle(profile.telegramHandle ?? '');
+      setWebhookUrlInput(profile.webhookUrl ?? '');
     }
   }, [profile]);
 
   const webhookUrl = (() => {
-    const built = buildApiUrl('/api/webhooks/telegram');
+    const suffix = profile?.uid
+      ? `/api/webhooks/telegram/${encodeURIComponent(profile.uid)}`
+      : '/api/webhooks/telegram';
+    const built = buildApiUrl(suffix);
     if (built.startsWith('http')) return built;
     return typeof window !== 'undefined' ? `${window.location.origin}${built}` : built;
   })();
@@ -146,6 +158,35 @@ export const RulesManager: React.FC<RulesManagerProps> = ({
     await navigator.clipboard.writeText(webhookUrl);
     setCopiedWebhook(true);
     window.setTimeout(() => setCopiedWebhook(false), 2000);
+  };
+
+  const handleSaveWebhook = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingWebhook(true);
+    setWebhookStatusMsg(null);
+    try {
+      await onSaveWebhookUrl(webhookUrlInput.trim());
+      setWebhookStatusMsg(
+        webhookUrlInput.trim() ? 'URL webhook tersimpan.' : 'URL webhook dihapus.'
+      );
+    } catch (err) {
+      setWebhookStatusMsg(err instanceof Error ? err.message : 'Gagal menyimpan URL webhook.');
+    } finally {
+      setSavingWebhook(false);
+    }
+  };
+
+  const handleTestWebhook = async () => {
+    setTestingWebhook(true);
+    setWebhookStatusMsg(null);
+    try {
+      await onTestWebhookUrl(webhookUrlInput.trim());
+      setWebhookStatusMsg('Payload uji berhasil dikirim ke webhook.');
+    } catch (err) {
+      setWebhookStatusMsg(err instanceof Error ? err.message : 'Gagal menguji webhook.');
+    } finally {
+      setTestingWebhook(false);
+    }
   };
 
   return (
@@ -432,20 +473,62 @@ export const RulesManager: React.FC<RulesManagerProps> = ({
           </div>
 
           {backendAvailable && (
-            <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
-              <code className="text-[11px] font-mono text-slate-700 truncate flex-1">
-                {webhookUrl}
-              </code>
-              <button
-                type="button"
-                onClick={() => void copyWebhook()}
-                className="min-h-[34px] px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1 shrink-0"
-              >
-                <Copy className="w-3.5 h-3.5" />
-                <span>{copiedWebhook ? 'Tersalin' : 'Salin'}</span>
-              </button>
+            <div className="space-y-1.5">
+              <span className="block text-[11px] font-medium text-slate-600">
+                Endpoint Webhook Masuk Khusus Akun Anda
+              </span>
+              <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+                <code className="text-[11px] font-mono text-slate-700 truncate flex-1">
+                  {webhookUrl}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => void copyWebhook()}
+                  className="min-h-[34px] px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1 shrink-0"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>{copiedWebhook ? 'Tersalin' : 'Salin'}</span>
+                </button>
+              </div>
             </div>
           )}
+
+          <form
+            onSubmit={(e) => void handleSaveWebhook(e)}
+            className="space-y-2.5 pt-2 border-t border-slate-100"
+          >
+            <label className="block text-xs font-semibold text-slate-900">
+              URL Webhook Manual (Isi Langsung di Web)
+            </label>
+            <input
+              type="url"
+              maxLength={500}
+              value={webhookUrlInput}
+              onChange={(e) => setWebhookUrlInput(e.target.value)}
+              placeholder="https://hook.make.com/... atau endpoint webhook Anda"
+              className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+            />
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="submit"
+                disabled={savingWebhook}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 disabled:opacity-60 transition-colors"
+              >
+                {savingWebhook ? 'Menyimpan...' : 'Simpan Webhook'}
+              </button>
+              <button
+                type="button"
+                disabled={testingWebhook || !webhookUrlInput.trim()}
+                onClick={() => void handleTestWebhook()}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition-colors"
+              >
+                {testingWebhook ? 'Menguji...' : 'Uji Webhook'}
+              </button>
+            </div>
+            {webhookStatusMsg && (
+              <p className="text-[11px] text-slate-600">{webhookStatusMsg}</p>
+            )}
+          </form>
 
           <form onSubmit={(e) => void handleTgSubmit(e)} className="space-y-3 pt-2 border-t border-slate-100">
             <div className="flex items-center justify-between gap-2">

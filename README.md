@@ -114,14 +114,19 @@ Pastikan file `firebase-applet-config.json` tersedia di root proyek dengan konfi
 
 ---
 
-## Keamanan & Aturan Firestore
+## Keamanan & Login Publik Semua Akun Google
 
-- Seluruh jalur di `firestore.rules` menerapkan prinsip *deny-by-default* dan membatasi akses hanya kepada pemilik dokumen terverifikasi (`request.auth.uid == userId && request.auth.token.email_verified == true`).
+- Seluruh jalur di `firestore.rules` menerapkan prinsip *deny-by-default* dan mengisolasi data per akun (`request.auth.uid == userId && request.auth.token.email_verified == true`), sehingga siapa pun yang masuk dengan akun Google hanya dapat mengakses ruang kerjanya sendiri.
+- Pembaruan Telegram Bot dirutekan per pengguna berdasarkan Chat ID / `@username` Telegram yang terdaftar, tidak pernah disiarkan ke pengguna lain.
+- Tidak ada Google / Gemini API key yang disimpan di kode sumber GitHub (`firebase-applet-config.json` dan `.env` masuk `.gitignore`, sementara `GEMINI_API_KEY` dan `TELEGRAM_BOT_TOKEN` hanya berada di `process.env` server).
+- Agar **semua akun Google publik** bisa login dengan aman:
+  1. Di **Google Cloud Console -> APIs & Services -> OAuth consent screen**, pastikan status publikasi diset ke **In Production** (tipe **External**) agar tidak terbatas pada daftar *Test users*.
+  2. Di **Google Cloud Console -> APIs & Services -> Credentials**, batasi browser API Key Firebase menggunakan **HTTP referrers** (misalnya `https://<username>.github.io/*` dan `http://localhost:3000/*`).
+  3. Di **Firebase Console -> Authentication -> Settings -> Authorized domains**, tambahkan domain aplikasi Anda (`<username>.github.io` atau domain kustom).
 - Validasi aturan dapat diuji dengan ESLint:
   ```bash
   npx eslint firestore.rules
   ```
-- Kunci API Gemini dan `TELEGRAM_BOT_TOKEN` disimpan hanya di lingkungan server (`process.env`).
 
 ---
 
@@ -130,7 +135,7 @@ Pastikan file `firebase-applet-config.json` tersedia di root proyek dengan konfi
 Proyek ini sudah dilengkapi workflow `.github/workflows/static.yml` yang otomatis membangun bundle Vite (`dist/`) dengan base path repositori GitHub Pages:
 
 1. Push kode ke branch `main` di GitHub, lalu buka **Settings -> Pages -> Source: GitHub Actions**.
-2. Tambahkan domain GitHub Pages Anda (misalnya `<username>.github.io`) ke **Firebase Console -> Authentication -> Settings -> Authorized domains** agar login Google (`signInWithPopup`) berjalan tanpa error.
+2. Konfigurasikan variabel Firebase melalui **Settings -> Secrets and variables -> Actions** (`VITE_FIREBASE_API_KEY` di Secrets, serta `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_DATABASE_ID` di Variables), **atau** jalankan server backend Express (`VITE_API_BASE_URL`) agar klien mengambil konfigurasi publik secara otomatis.
 3. Pada mode GitHub Pages (tanpa server Node.js), pemindaian Gmail, filter aturan, ekstraksi agenda, catatan 21:00, ekspor PDF, Push Notification browser, dan sinkronisasi Google Calendar berjalan langsung di browser.
 4. *(Opsional Full-Stack)* Jika ingin mengaktifkan polling Bot Telegram 24/7 dan analisis Gemini server-side, deploy `server.ts` ke layanan Node.js (Cloud Run/Render/Railway) lalu isi variabel GitHub Actions `VITE_API_BASE_URL` dengan URL backend tersebut.
 

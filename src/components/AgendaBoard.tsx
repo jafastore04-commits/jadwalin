@@ -9,6 +9,16 @@ import {
   RefreshCw,
   Trash2,
 } from 'lucide-react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Legend,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import type { AgendaItem, AgendaType, CalendarEventSummary } from '../types/monitoring';
 
 interface AgendaBoardProps {
@@ -22,6 +32,15 @@ interface AgendaBoardProps {
   onRequestSyncAll: (unsynced: AgendaItem[]) => void;
   onRequestCompleteAgenda: (agenda: AgendaItem) => void;
   onRequestDeleteAgenda: (agenda: AgendaItem) => void;
+}
+
+interface DailyAgendaStat {
+  dateKey: string;
+  label: string;
+  interview: number;
+  meeting: number;
+  online_test: number;
+  total: number;
 }
 
 function formatAgendaWindow(startIso: string, endIso: string): string {
@@ -65,6 +84,21 @@ function getTodayStartTimestamp(): number {
   return now.getTime();
 }
 
+function toLocalDateKey(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function extractAgendaDateKey(agenda: AgendaItem): string {
+  const parsed = new Date(agenda.startIso);
+  if (!Number.isNaN(parsed.getTime())) {
+    return toLocalDateKey(parsed);
+  }
+  return agenda.digestDate?.slice(0, 10) || '';
+}
+
 function isDateStringExpired(startIso: string, endIso?: string, todayStartMs = getTodayStartTimestamp()): boolean {
   const targetMs = Date.parse(endIso || startIso);
   if (Number.isNaN(targetMs)) {
@@ -91,6 +125,54 @@ export const AgendaBoard: React.FC<AgendaBoardProps> = ({
   const [hideExpired, setHideExpired] = useState<boolean>(true);
 
   const todayStartMs = useMemo(() => getTodayStartTimestamp(), []);
+
+  const weeklyStats = useMemo<DailyAgendaStat[]>(() => {
+    const dayBuckets: DailyAgendaStat[] = [];
+    const bucketMap = new Map<string, DailyAgendaStat>();
+    const labelFmt = new Intl.DateTimeFormat('id-ID', {
+      weekday: 'short',
+      day: '2-digit',
+    });
+
+    for (let offset = 6; offset >= 0; offset--) {
+      const d = new Date(todayStartMs - offset * 24 * 60 * 60 * 1000);
+      const dateKey = toLocalDateKey(d);
+      const bucket: DailyAgendaStat = {
+        dateKey,
+        label: labelFmt.format(d),
+        interview: 0,
+        meeting: 0,
+        online_test: 0,
+        total: 0,
+      };
+      dayBuckets.push(bucket);
+      bucketMap.set(dateKey, bucket);
+    }
+
+    for (const agenda of agendas) {
+      const key = extractAgendaDateKey(agenda);
+      const bucket = bucketMap.get(key);
+      if (!bucket) continue;
+      if (agenda.agendaType === 'interview') bucket.interview += 1;
+      else if (agenda.agendaType === 'online_test') bucket.online_test += 1;
+      else bucket.meeting += 1;
+      bucket.total += 1;
+    }
+
+    return dayBuckets;
+  }, [agendas, todayStartMs]);
+
+  const weeklyTotals = useMemo(() => {
+    return weeklyStats.reduce(
+      (acc, d) => ({
+        interview: acc.interview + d.interview,
+        meeting: acc.meeting + d.meeting,
+        online_test: acc.online_test + d.online_test,
+        total: acc.total + d.total,
+      }),
+      { interview: 0, meeting: 0, online_test: 0, total: 0 }
+    );
+  }, [weeklyStats]);
 
   const unsyncedAgendas = useMemo(
     () =>
@@ -214,6 +296,94 @@ export const AgendaBoard: React.FC<AgendaBoardProps> = ({
             </span>
           </button>
         </div>
+      </div>
+
+      {/* 7-Day Agenda Breakdown Chart (Recharts) */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900">
+              Statistik Tipe Agenda (7 Hari Terakhir)
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Perbandingan harian jumlah agenda interview, meeting, dan tes online selama seminggu terakhir
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-600 font-mono tabular-nums shrink-0">
+            <span>
+              Interview <strong className="text-blue-600">{weeklyTotals.interview}</strong>
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              Meeting <strong className="text-slate-900">{weeklyTotals.meeting}</strong>
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              Tes Online <strong className="text-teal-600">{weeklyTotals.online_test}</strong>
+            </span>
+          </div>
+        </div>
+
+        <div className="w-full h-56 sm:h-64">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={weeklyStats} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
+              <XAxis
+                dataKey="label"
+                tick={{ fontSize: 11, fill: '#64748B' }}
+                axisLine={{ stroke: '#E2E8F0' }}
+                tickLine={false}
+              />
+              <YAxis
+                allowDecimals={false}
+                tick={{ fontSize: 11, fill: '#64748B' }}
+                axisLine={false}
+                tickLine={false}
+              />
+              <Tooltip
+                cursor={{ fill: '#F8FAFC' }}
+                contentStyle={{
+                  borderRadius: '12px',
+                  borderColor: '#E2E8F0',
+                  fontSize: '12px',
+                  boxShadow: 'none',
+                }}
+              />
+              <Legend
+                wrapperStyle={{ fontSize: '12px', paddingTop: '8px' }}
+                iconType="circle"
+                iconSize={8}
+              />
+              <Bar
+                dataKey="interview"
+                name="Interview"
+                fill="#2563EB"
+                radius={[4, 4, 0, 0]}
+                maxBarSize={28}
+              />
+              <Bar
+                dataKey="meeting"
+                name="Meeting"
+                fill="#0F172A"
+                radius={[4, 4, 0, 0]}
+                maxBarSize={28}
+              />
+              <Bar
+                dataKey="online_test"
+                name="Tes Online"
+                fill="#0D9488"
+                radius={[4, 4, 0, 0]}
+                maxBarSize={28}
+              />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+
+        {weeklyTotals.total === 0 && (
+          <p className="text-[11px] text-slate-500 text-center">
+            Belum ada agenda terjadwal dalam 7 hari terakhir. Grafik otomatis terisi saat jadwal baru terdeteksi.
+          </p>
+        )}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">

@@ -15,6 +15,7 @@ export interface UserProfile {
   autoCalendarSync: boolean;
   pushEnabled: boolean;
   telegramHandle: string;
+  webhookUrl?: string;
   timezone: string;
   createdAt?: unknown;
   updatedAt?: unknown;

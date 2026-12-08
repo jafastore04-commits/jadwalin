@@ -22,7 +22,7 @@ import type {
   NightlyDigest,
   UserProfile,
 } from '../types/monitoring';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { getDb, handleFirestoreError, OperationType } from './firebase';
 
 function sanitizeId(raw: string): string {
   const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
@@ -31,7 +31,7 @@ function sanitizeId(raw: string): string {
 
 export async function ensureUserProfile(user: User): Promise<UserProfile> {
   const uid = user.uid;
-  const userRef = doc(db, 'users', uid);
+  const userRef = doc(getDb(), 'users', uid);
   const path = `users/${uid}`;
 
   try {
@@ -49,6 +49,7 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
       autoCalendarSync: false,
       pushEnabled: false,
       telegramHandle: '',
+      webhookUrl: '',
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone.slice(0, 64) || 'Asia/Jakarta',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -89,7 +90,7 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
 
     await Promise.all(
       starterRules.map((rule, idx) =>
-        setDoc(doc(db, 'users', uid, 'filterRules', `starter_${idx + 1}`), {
+        setDoc(doc(getDb(), 'users', uid, 'filterRules', `starter_${idx + 1}`), {
           ...rule,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -114,6 +115,7 @@ export async function updateUserProfileSettings(
       | 'autoCalendarSync'
       | 'pushEnabled'
       | 'telegramHandle'
+      | 'webhookUrl'
       | 'timezone'
     >
   >
@@ -129,9 +131,16 @@ export async function updateUserProfileSettings(
     if (patch.autoCalendarSync !== undefined) cleanPatch.autoCalendarSync = Boolean(patch.autoCalendarSync);
     if (patch.pushEnabled !== undefined) cleanPatch.pushEnabled = Boolean(patch.pushEnabled);
     if (patch.telegramHandle !== undefined) cleanPatch.telegramHandle = patch.telegramHandle.slice(0, 64);
+    if (patch.webhookUrl !== undefined) {
+      const trimmed = patch.webhookUrl.trim().slice(0, 500);
+      if (trimmed && !/^https?:\/\//i.test(trimmed)) {
+        throw new Error('URL webhook harus diawali dengan http:// atau https://');
+      }
+      cleanPatch.webhookUrl = trimmed;
+    }
     if (patch.timezone !== undefined) cleanPatch.timezone = patch.timezone.slice(0, 64);
 
-    await updateDoc(doc(db, 'users', uid), cleanPatch);
+    await updateDoc(doc(getDb(), 'users', uid), cleanPatch);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -143,7 +152,7 @@ export function subscribeUserProfile(
 ): Unsubscribe {
   const path = `users/${uid}`;
   return onSnapshot(
-    doc(db, 'users', uid),
+    doc(getDb(), 'users', uid),
     (snap) => {
       onData(snap.exists() ? (snap.data() as UserProfile) : null);
     },
@@ -157,7 +166,7 @@ export function subscribeFilterRules(
 ): Unsubscribe {
   const path = `users/${uid}/filterRules`;
   const q = query(
-    collection(db, path),
+    collection(getDb(), path),
     where('ownerId', '==', uid),
     orderBy('createdAt', 'desc'),
     limit(50)
@@ -187,7 +196,7 @@ export async function createFilterRule(
   }
 
   try {
-    await setDoc(doc(db, path), {
+    await setDoc(doc(getDb(), path), {
       ownerId: uid,
       name: rule.name.trim().slice(0, 100),
       channel: rule.channel,
@@ -210,7 +219,7 @@ export async function toggleFilterRuleActive(
 ): Promise<void> {
   const path = `users/${uid}/filterRules/${ruleId}`;
   try {
-    await updateDoc(doc(db, path), {
+    await updateDoc(doc(getDb(), path), {
       isActive,
       updatedAt: serverTimestamp(),
     });
@@ -222,7 +231,7 @@ export async function toggleFilterRuleActive(
 export async function deleteFilterRule(uid: string, ruleId: string): Promise<void> {
   const path = `users/${uid}/filterRules/${ruleId}`;
   try {
-    await deleteDoc(doc(db, path));
+    await deleteDoc(doc(getDb(), path));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -234,7 +243,7 @@ export function subscribeNotifications(
 ): Unsubscribe {
   const path = `users/${uid}/notifications`;
   const q = query(
-    collection(db, path),
+    collection(getDb(), path),
     where('ownerId', '==', uid),
     orderBy('createdAt', 'desc'),
     limit(50)
@@ -258,12 +267,12 @@ export async function saveFilteredNotification(
   const path = `users/${uid}/notifications/${notifId}`;
 
   try {
-    const existingSnap = await getDoc(doc(db, path));
+    const existingSnap = await getDoc(doc(getDb(), path));
     if (existingSnap.exists()) {
       return notifId;
     }
 
-    await setDoc(doc(db, path), {
+    await setDoc(doc(getDb(), path), {
       ownerId: uid,
       source: notif.source,
       externalId: notif.externalId.slice(0, 200),
@@ -294,7 +303,7 @@ export async function markNotificationRead(
 ): Promise<void> {
   const path = `users/${uid}/notifications/${notificationId}`;
   try {
-    await updateDoc(doc(db, path), {
+    await updateDoc(doc(getDb(), path), {
       isRead,
       updatedAt: serverTimestamp(),
     });
@@ -309,7 +318,7 @@ export function subscribeAgendas(
 ): Unsubscribe {
   const path = `users/${uid}/agendas`;
   const q = query(
-    collection(db, path),
+    collection(getDb(), path),
     where('ownerId', '==', uid),
     orderBy('createdAt', 'desc'),
     limit(50)
@@ -332,12 +341,12 @@ export async function saveAgendaItem(
   const path = `users/${uid}/agendas/${agendaId}`;
 
   try {
-    const existingSnap = await getDoc(doc(db, path));
+    const existingSnap = await getDoc(doc(getDb(), path));
     if (existingSnap.exists()) {
       return agendaId;
     }
 
-    await setDoc(doc(db, path), {
+    await setDoc(doc(getDb(), path), {
       ownerId: uid,
       source: agenda.source,
       sourceNotificationId: (agenda.sourceNotificationId || '').slice(0, 128),
@@ -369,7 +378,7 @@ export async function markAgendaCalendarSynced(
 ): Promise<void> {
   const path = `users/${uid}/agendas/${agendaId}`;
   try {
-    await updateDoc(doc(db, path), {
+    await updateDoc(doc(getDb(), path), {
       calendarSynced: true,
       calendarEventId: calendarEventId.slice(0, 200),
       updatedAt: serverTimestamp(),
@@ -386,7 +395,7 @@ export async function updateAgendaStatus(
 ): Promise<void> {
   const path = `users/${uid}/agendas/${agendaId}`;
   try {
-    await updateDoc(doc(db, path), {
+    await updateDoc(doc(getDb(), path), {
       status,
       updatedAt: serverTimestamp(),
     });
@@ -398,7 +407,7 @@ export async function updateAgendaStatus(
 export async function deleteAgendaItem(uid: string, agendaId: string): Promise<void> {
   const path = `users/${uid}/agendas/${agendaId}`;
   try {
-    await deleteDoc(doc(db, path));
+    await deleteDoc(doc(getDb(), path));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -410,7 +419,7 @@ export function subscribeDigests(
 ): Unsubscribe {
   const path = `users/${uid}/digests`;
   const q = query(
-    collection(db, path),
+    collection(getDb(), path),
     where('ownerId', '==', uid),
     orderBy('createdAt', 'desc'),
     limit(20)
@@ -432,9 +441,9 @@ export async function saveNightlyDigest(
   const path = `users/${uid}/digests/${digestId}`;
 
   try {
-    const existingSnap = await getDoc(doc(db, path));
+    const existingSnap = await getDoc(doc(getDb(), path));
     if (existingSnap.exists()) {
-      await updateDoc(doc(db, path), {
+      await updateDoc(doc(getDb(), path), {
         generatedAtIso: digest.generatedAtIso.slice(0, 64),
         summaryText: (digest.summaryText || 'Catatan jadwal harian').slice(0, 3000),
         totalAgendas: Math.max(0, Math.min(500, Math.trunc(digest.totalAgendas))),
@@ -447,7 +456,7 @@ export async function saveNightlyDigest(
       return digestId;
     }
 
-    await setDoc(doc(db, path), {
+    await setDoc(doc(getDb(), path), {
       ownerId: uid,
       digestDate: digest.digestDate.slice(0, 16),
       generatedAtIso: digest.generatedAtIso.slice(0, 64),

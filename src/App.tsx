@@ -151,9 +151,12 @@ function DashboardApp() {
 
   // Auth listener
   useEffect(() => {
-    const unsub = initAuth((nextUser, token) => {
+    const unsub = initAuth((nextUser, token, initErr) => {
       setUser(nextUser);
       setAccessToken(token ?? getAccessToken());
+      if (initErr) {
+        setAuthError(initErr);
+      }
       setAuthReady(true);
     });
     return unsub;
@@ -210,6 +213,7 @@ function DashboardApp() {
                   Intl.DateTimeFormat().resolvedOptions().timeZone ||
                   'Asia/Jakarta',
                 telegramHandle: loadedProfile.telegramHandle || '',
+                webhookUrl: loadedProfile.webhookUrl || '',
               }),
             }).catch(() => undefined);
 
@@ -702,11 +706,11 @@ function DashboardApp() {
           <button
             type="button"
             onClick={() => void logout()}
-            title="Keluar"
+            title="Keluar / Ganti Akun Google"
             className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
           >
             <LogOut className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Keluar</span>
+            <span className="hidden sm:inline">Ganti Akun</span>
           </button>
         </div>
       </header>
@@ -864,11 +868,67 @@ function DashboardApp() {
                       digestMinute: minute,
                       timezone: tz,
                       telegramHandle,
+                      webhookUrl: profile?.webhookUrl || '',
                     }),
                   }).catch(() => undefined);
                 }
               }
               showToast('Pengaturan pemantauan disimpan.');
+            }}
+            onSaveWebhookUrl={async (webhookUrl) => {
+              await updateUserProfileSettings(user.uid, { webhookUrl });
+              if (backendAvailable) {
+                const idToken = await getFirebaseIdToken();
+                if (idToken) {
+                  await fetch(buildApiUrl('/api/monitor/register'), {
+                    method: 'POST',
+                    headers: {
+                      'Content-Type': 'application/json',
+                      'X-Firebase-Id-Token': idToken,
+                    },
+                    body: JSON.stringify({
+                      digestHour: profile?.digestHour ?? 21,
+                      digestMinute: profile?.digestMinute ?? 0,
+                      timezone:
+                        profile?.timezone ||
+                        Intl.DateTimeFormat().resolvedOptions().timeZone ||
+                        'Asia/Jakarta',
+                      telegramHandle: profile?.telegramHandle || '',
+                      webhookUrl,
+                    }),
+                  }).catch(() => undefined);
+                }
+              }
+              showToast(webhookUrl ? 'URL Webhook berhasil disimpan.' : 'URL Webhook dikosongkan.');
+            }}
+            onTestWebhookUrl={async (webhookUrl) => {
+              if (!webhookUrl.trim()) {
+                showToast('Masukkan URL webhook terlebih dahulu.');
+                return;
+              }
+              if (backendAvailable) {
+                const idToken = await getFirebaseIdToken();
+                if (idToken) {
+                  const res = await fetch(buildApiUrl('/api/webhook/test'), {
+                    method: 'POST',
+                    headers: {
+                      'Content-Type': 'application/json',
+                      'X-Firebase-Id-Token': idToken,
+                    },
+                    body: JSON.stringify({ webhookUrl: webhookUrl.trim() }),
+                  });
+                  const json = (await res.json().catch(() => ({}))) as {
+                    ok?: boolean;
+                    error?: string;
+                  };
+                  if (!res.ok || !json.ok) {
+                    throw new Error(json.error || 'Uji webhook gagal.');
+                  }
+                  showToast('Uji webhook berhasil dikirim.');
+                  return;
+                }
+              }
+              showToast('Uji webhook langsung memerlukan server backend aktif.');
             }}
             onIngestTelegramMessage={async (payload) => {
               if (backendAvailable) {

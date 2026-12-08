@@ -1,42 +1,156 @@
-import { initializeApp } from 'firebase/app';
+import { getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import {
-  getAuth,
+  browserPopupRedirectResolver,
   GoogleAuthProvider,
+  initializeAuth,
+  inMemoryPersistence,
   onAuthStateChanged,
   signInWithPopup,
+  type Auth,
   type User,
 } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
-import firebaseConfigJson from '../../firebase-applet-config.json';
+import { doc, getDocFromServer, getFirestore, type Firestore } from 'firebase/firestore';
+import { buildApiUrl } from './runtimeBackend';
 
-const firebaseConfig = {
-  apiKey: (import.meta.env.VITE_FIREBASE_API_KEY as string | undefined) || firebaseConfigJson.apiKey,
-  authDomain:
-    (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN as string | undefined) || firebaseConfigJson.authDomain,
-  projectId:
-    (import.meta.env.VITE_FIREBASE_PROJECT_ID as string | undefined) || firebaseConfigJson.projectId,
-  storageBucket:
-    (import.meta.env.VITE_FIREBASE_STORAGE_BUCKET as string | undefined) ||
-    firebaseConfigJson.storageBucket,
-  messagingSenderId:
-    (import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID as string | undefined) ||
-    firebaseConfigJson.messagingSenderId,
-  appId: (import.meta.env.VITE_FIREBASE_APP_ID as string | undefined) || firebaseConfigJson.appId,
-  firestoreDatabaseId:
-    (import.meta.env.VITE_FIREBASE_DATABASE_ID as string | undefined) ||
-    firebaseConfigJson.firestoreDatabaseId,
-};
+export interface FirebaseClientConfig {
+  apiKey: string;
+  authDomain: string;
+  projectId: string;
+  storageBucket: string;
+  messagingSenderId: string;
+  appId: string;
+  firestoreDatabaseId?: string;
+}
 
 export const WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/gmail.readonly',
   'https://www.googleapis.com/auth/calendar.events',
 ] as const;
 
-const app = initializeApp(firebaseConfig);
-export const db = firebaseConfig.firestoreDatabaseId
-  ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
-  : getFirestore(app);
-export const auth = getAuth(app);
+let firebaseApp: FirebaseApp | null = null;
+let firestoreDb: Firestore | null = null;
+let firebaseAuth: Auth | null = null;
+let initPromise: Promise<{ ready: boolean; error?: string }> | null = null;
+let initErrorMessage: string | null = null;
+
+let isSigningIn = false;
+let cachedAccessToken: string | null = null;
+
+function readEnvConfig(): FirebaseClientConfig | null {
+  const apiKey = (import.meta.env.VITE_FIREBASE_API_KEY as string | undefined)?.trim();
+  const projectId = (import.meta.env.VITE_FIREBASE_PROJECT_ID as string | undefined)?.trim();
+  const appId = (import.meta.env.VITE_FIREBASE_APP_ID as string | undefined)?.trim();
+
+  if (!apiKey || !projectId || !appId) {
+    return null;
+  }
+
+  return {
+    apiKey,
+    authDomain:
+      (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN as string | undefined)?.trim() ||
+      `${projectId}.firebaseapp.com`,
+    projectId,
+    storageBucket:
+      (import.meta.env.VITE_FIREBASE_STORAGE_BUCKET as string | undefined)?.trim() ||
+      `${projectId}.firebasestorage.app`,
+    messagingSenderId:
+      (import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID as string | undefined)?.trim() || '',
+    appId,
+    firestoreDatabaseId:
+      (import.meta.env.VITE_FIREBASE_DATABASE_ID as string | undefined)?.trim() || '',
+  };
+}
+
+function initializeFromConfig(config: FirebaseClientConfig): void {
+  if (firebaseApp && firestoreDb && firebaseAuth) return;
+
+  firebaseApp = getApps().length > 0 ? getApps()[0] : initializeApp(config);
+  firestoreDb = config.firestoreDatabaseId
+    ? getFirestore(firebaseApp, config.firestoreDatabaseId)
+    : getFirestore(firebaseApp);
+  firebaseAuth = initializeAuth(firebaseApp, {
+    persistence: inMemoryPersistence,
+    popupRedirectResolver: browserPopupRedirectResolver,
+  });
+  void testConnection(firestoreDb);
+}
+
+// Synchronously initialize when Vite build-time env vars are supplied (e.g. GitHub Secrets/Vars)
+const buildTimeConfig = readEnvConfig();
+if (buildTimeConfig) {
+  initializeFromConfig(buildTimeConfig);
+}
+
+async function fetchRuntimeConfig(): Promise<FirebaseClientConfig | null> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 4000);
+  try {
+    const res = await fetch(buildApiUrl('/api/firebase-config'), {
+      method: 'GET',
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as Partial<FirebaseClientConfig>;
+    if (!data.apiKey || !data.projectId || !data.appId) return null;
+    return {
+      apiKey: data.apiKey,
+      authDomain: data.authDomain || `${data.projectId}.firebaseapp.com`,
+      projectId: data.projectId,
+      storageBucket: data.storageBucket || `${data.projectId}.firebasestorage.app`,
+      messagingSenderId: data.messagingSenderId || '',
+      appId: data.appId,
+      firestoreDatabaseId: data.firestoreDatabaseId || '',
+    };
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+export async function ensureFirebaseInitialized(): Promise<{ ready: boolean; error?: string }> {
+  if (firebaseApp && firestoreDb && firebaseAuth) {
+    return { ready: true };
+  }
+  if (initPromise) {
+    return initPromise;
+  }
+
+  initPromise = (async () => {
+    const envCfg = readEnvConfig();
+    if (envCfg) {
+      initializeFromConfig(envCfg);
+      return { ready: true };
+    }
+
+    const runtimeCfg = await fetchRuntimeConfig();
+    if (runtimeCfg) {
+      initializeFromConfig(runtimeCfg);
+      return { ready: true };
+    }
+
+    initErrorMessage =
+      'Konfigurasi autentikasi Firebase belum tersedia. Untuk deployment GitHub Pages mandiri, tambahkan GitHub Secrets VITE_FIREBASE_API_KEY & variabel proyek Firebase, atau hubungkan VITE_API_BASE_URL ke server backend aktif.';
+    return { ready: false, error: initErrorMessage };
+  })();
+
+  return initPromise;
+}
+
+export function getDb(): Firestore {
+  if (!firestoreDb) {
+    throw new Error(initErrorMessage || 'Firestore belum siap.');
+  }
+  return firestoreDb;
+}
+
+export function getAuthInstance(): Auth {
+  if (!firebaseAuth) {
+    throw new Error(initErrorMessage || 'Firebase Auth belum siap.');
+  }
+  return firebaseAuth;
+}
 
 const provider = new GoogleAuthProvider();
 for (const scope of WORKSPACE_SCOPES) {
@@ -45,9 +159,6 @@ for (const scope of WORKSPACE_SCOPES) {
 provider.setCustomParameters({
   prompt: 'select_account',
 });
-
-let isSigningIn = false;
-let cachedAccessToken: string | null = null;
 
 export enum OperationType {
   CREATE = 'create',
@@ -80,16 +191,17 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null
 ): never {
+  const currentUser = firebaseAuth?.currentUser;
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
+      userId: currentUser?.uid,
+      email: currentUser?.email,
+      emailVerified: currentUser?.emailVerified,
+      isAnonymous: currentUser?.isAnonymous,
+      tenantId: currentUser?.tenantId,
       providerInfo:
-        auth.currentUser?.providerData?.map((p) => ({
+        currentUser?.providerData?.map((p) => ({
           providerId: p.providerId,
           email: p.email,
         })) || [],
@@ -101,64 +213,82 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-async function testConnection() {
+async function testConnection(dbInstance: Firestore) {
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    await getDocFromServer(doc(dbInstance, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
       console.error('Please check your Firebase configuration.');
     }
   }
 }
-void testConnection();
 
 export function initAuth(
-  onAuthReady: (user: User | null, accessToken: string | null) => void
+  onAuthReady: (user: User | null, accessToken: string | null, initError?: string | null) => void
 ) {
-  let settled = false;
-  const fallbackTimer = window.setTimeout(() => {
-    if (!settled) {
-      settled = true;
-      onAuthReady(auth.currentUser, cachedAccessToken);
-    }
-  }, 3000);
+  let cancelled = false;
+  let unsubAuth: (() => void) | null = null;
+  let fallbackTimer: number | null = null;
 
-  const unsub = onAuthStateChanged(
-    auth,
-    (user) => {
-      settled = true;
-      window.clearTimeout(fallbackTimer);
-      if (!user) {
-        cachedAccessToken = null;
-        onAuthReady(null, null);
-        return;
-      }
-      if (!isSigningIn) {
-        onAuthReady(user, cachedAccessToken);
-      }
-    },
-    () => {
-      settled = true;
-      window.clearTimeout(fallbackTimer);
-      onAuthReady(null, null);
+  void ensureFirebaseInitialized().then((status) => {
+    if (cancelled) return;
+    if (!status.ready || !firebaseAuth) {
+      onAuthReady(null, null, status.error ?? 'Konfigurasi Firebase belum tersedia.');
+      return;
     }
-  );
+
+    const authInstance = firebaseAuth;
+    let settled = false;
+
+    fallbackTimer = window.setTimeout(() => {
+      if (!settled && !cancelled) {
+        settled = true;
+        onAuthReady(authInstance.currentUser, cachedAccessToken, null);
+      }
+    }, 3000);
+
+    unsubAuth = onAuthStateChanged(
+      authInstance,
+      (user) => {
+        if (cancelled) return;
+        settled = true;
+        if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
+        if (!user) {
+          cachedAccessToken = null;
+          onAuthReady(null, null, null);
+          return;
+        }
+        if (!isSigningIn) {
+          onAuthReady(user, cachedAccessToken, null);
+        }
+      },
+      () => {
+        if (cancelled) return;
+        settled = true;
+        if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
+        onAuthReady(null, null, null);
+      }
+    );
+  });
 
   return () => {
-    window.clearTimeout(fallbackTimer);
-    unsub();
+    cancelled = true;
+    if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
+    if (unsubAuth) unsubAuth();
   };
 }
 
-export async function googleSignIn(): Promise<{ user: User; accessToken: string }> {
+export async function googleSignIn(): Promise<{ user: User; accessToken: string | null }> {
+  const status = await ensureFirebaseInitialized();
+  if (!status.ready || !firebaseAuth) {
+    throw new Error(status.error || 'Konfigurasi Firebase belum siap.');
+  }
+
   try {
     isSigningIn = true;
-    const result = await signInWithPopup(auth, provider);
+    const result = await signInWithPopup(firebaseAuth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (!credential?.accessToken) {
-      throw new Error('Gagal mendapatkan token akses Google Workspace.');
-    }
-    cachedAccessToken = credential.accessToken;
+    cachedAccessToken = credential?.accessToken ?? null;
     return { user: result.user, accessToken: cachedAccessToken };
   } catch (err) {
     const code = (err as { code?: string })?.code || '';
@@ -174,6 +304,9 @@ export async function googleSignIn(): Promise<{ user: User; accessToken: string 
     if (code === 'auth/popup-closed-by-user') {
       throw new Error('Jendela login Google ditutup sebelum proses selesai.');
     }
+    if (code === 'auth/operation-not-allowed') {
+      throw new Error('Provider Google Sign-In belum diaktifkan di Firebase Authentication Console.');
+    }
     throw err;
   } finally {
     isSigningIn = false;
@@ -185,11 +318,13 @@ export function getAccessToken(): string | null {
 }
 
 export async function getFirebaseIdToken(): Promise<string | null> {
-  if (!auth.currentUser) return null;
-  return auth.currentUser.getIdToken();
+  if (!firebaseAuth?.currentUser) return null;
+  return firebaseAuth.currentUser.getIdToken();
 }
 
 export async function logout(): Promise<void> {
   cachedAccessToken = null;
-  await auth.signOut();
+  if (firebaseAuth) {
+    await firebaseAuth.signOut();
+  }
 }

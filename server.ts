@@ -3,14 +3,23 @@ import express from 'express';
 import http from 'http';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
-import { requireAuth, type AuthenticatedRequest } from './server/authMiddleware.ts';
+import {
+  getFirebasePublicConfig,
+  requireAuth,
+  type AuthenticatedRequest,
+} from './server/authMiddleware.ts';
 import {
   analyzeIncomingMessage,
   generateNightlyDigestSummary,
   type FilterRuleInput,
   type IncomingMessageInput,
 } from './server/geminiService.ts';
-import { registerUserTelegramTarget, sendPushNotificationToUser } from './server/pushService.ts';
+import {
+  dispatchWebhookPayload,
+  registerUserTelegramTarget,
+  registerUserWebhookUrl,
+  sendPushNotificationToUser,
+} from './server/pushService.ts';
 import { broadcastToUser, initRealtimeHub } from './server/realtimeHub.ts';
 import { registerMonitorSchedule, startDigestScheduler } from './server/scheduler.ts';
 import {
@@ -20,17 +29,77 @@ import {
   startTelegramBotPolling,
 } from './server/telegramService.ts';
 
+function isAllowedCorsOrigin(origin: string, req: express.Request): boolean {
+  try {
+    const parsed = new URL(origin);
+    const host = parsed.hostname.toLowerCase();
+
+    // Auto-allow same-origin requests based on incoming Host / X-Forwarded-Host headers
+    const reqHostHeader = req.headers['x-forwarded-host'] || req.headers.host;
+    const reqHost = typeof reqHostHeader === 'string' ? reqHostHeader.split(',')[0].trim() : '';
+    const reqProtoHeader = req.headers['x-forwarded-proto'];
+    const reqProto =
+      typeof reqProtoHeader === 'string' ? reqProtoHeader.split(',')[0].trim() : req.protocol;
+    if (reqHost && `${reqProto}://${reqHost}`.toLowerCase() === origin.toLowerCase()) {
+      return true;
+    }
+
+    const configuredOrigins = (process.env.CORS_ORIGIN || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (configuredOrigins.includes(origin)) return true;
+
+    const appUrl = process.env.APP_URL?.trim();
+    if (appUrl) {
+      try {
+        if (new URL(appUrl).origin === origin) return true;
+      } catch {
+        // Ignore malformed APP_URL
+      }
+    }
+
+    if (
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      (host === 'localhost' || host === '127.0.0.1')
+    ) {
+      return true;
+    }
+
+    if (
+      parsed.protocol === 'https:' &&
+      (host.endsWith('.run.app') ||
+        host.endsWith('.github.io') ||
+        host.endsWith('.web.app') ||
+        host.endsWith('.firebaseapp.com') ||
+        host.endsWith('.vercel.app') ||
+        host.endsWith('.netlify.app') ||
+        host.endsWith('.pages.dev'))
+    ) {
+      return true;
+    }
+
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 async function bootstrap() {
   const app = express();
   const port = 3000;
 
   app.use((req, res, next) => {
-    const allowedOrigin = process.env.CORS_ORIGIN?.trim() || '*';
-    res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
-    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization,X-Firebase-Id-Token');
+    const origin = req.headers.origin;
+    const allowed = Boolean(origin && isAllowedCorsOrigin(origin, req));
+    if (origin && allowed) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization,X-Firebase-Id-Token');
+    }
     if (req.method === 'OPTIONS') {
-      res.status(204).end();
+      res.status(allowed ? 204 : 403).end();
       return;
     }
     next();
@@ -42,14 +111,40 @@ async function bootstrap() {
     res.json({ ok: true, timestamp: new Date().toISOString() });
   });
 
-  // Telegram Bot Webhook (tanpa verifikasi token challenge)
+  app.get('/api/firebase-config', (_req, res) => {
+    const config = getFirebasePublicConfig();
+    if (!config) {
+      res.status(503).json({ error: 'Firebase client configuration is not available on server' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(config);
+  });
+
+  // Telegram Bot Webhook (tanpa verifikasi token challenge; mendukung rute per pengguna /:uid)
   app.post('/api/webhooks/telegram', handleTelegramWebhook);
+  app.post('/api/webhooks/telegram/:uid', handleTelegramWebhook);
 
   // Telegram Bot status & authenticated ingest
   app.get('/api/telegram/status', requireAuth, handleTelegramStatus);
   app.post('/api/telegram/ingest', requireAuth, handleAuthenticatedTelegramIngest);
 
-  // Test notification trigger (WebSocket -> Browser/PWA Notification + optional Telegram)
+  // Test user-configured webhook directly from the web UI
+  app.post('/api/webhook/test', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const { webhookUrl } = req.body as { webhookUrl?: string };
+    if (!webhookUrl || typeof webhookUrl !== 'string') {
+      res.status(400).json({ ok: false, error: 'URL webhook wajib diisi.' });
+      return;
+    }
+    const result = await dispatchWebhookPayload(webhookUrl, {
+      event: 'jadwalin:webhook_test',
+      title: 'Uji Koneksi Webhook Jadwalin',
+      body: 'Webhook berhasil terhubung dari dashboard Jadwalin.',
+    });
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  // Test notification trigger (WebSocket -> Browser/PWA Notification + optional Telegram/Webhook)
   app.post('/api/push/test', requireAuth, async (req: AuthenticatedRequest, res) => {
     const uid = req.user!.uid;
     const { title, body } = req.body as { title?: string; body?: string };
@@ -64,14 +159,18 @@ async function bootstrap() {
 
   app.post('/api/monitor/register', requireAuth, (req: AuthenticatedRequest, res) => {
     const uid = req.user!.uid;
-    const { digestHour, digestMinute, timezone, telegramHandle } = req.body as {
+    const { digestHour, digestMinute, timezone, telegramHandle, webhookUrl } = req.body as {
       digestHour?: number;
       digestMinute?: number;
       timezone?: string;
       telegramHandle?: string;
+      webhookUrl?: string;
     };
     if (typeof telegramHandle === 'string') {
       registerUserTelegramTarget(uid, telegramHandle);
+    }
+    if (typeof webhookUrl === 'string') {
+      registerUserWebhookUrl(uid, webhookUrl);
     }
     registerMonitorSchedule({
       uid,

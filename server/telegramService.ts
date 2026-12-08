@@ -2,8 +2,8 @@ import crypto from 'crypto';
 import type { Request, Response } from 'express';
 import type { AuthenticatedRequest } from './authMiddleware.ts';
 import { analyzeIncomingMessage, type FilterRuleInput } from './geminiService.ts';
-import { sendPushNotificationToUser } from './pushService.ts';
-import { broadcastToUser, getConnectedUserIds } from './realtimeHub.ts';
+import { findUserIdsForTelegramSender, sendPushNotificationToUser } from './pushService.ts';
+import { broadcastToUser } from './realtimeHub.ts';
 
 interface TelegramMessageObject {
   message_id?: number;
@@ -30,7 +30,10 @@ interface TelegramUpdate {
   channel_post?: TelegramMessageObject;
 }
 
-async function processTelegramUpdate(update: TelegramUpdate): Promise<void> {
+async function processTelegramUpdate(
+  update: TelegramUpdate,
+  explicitUid?: string
+): Promise<void> {
   const msg = update.message || update.channel_post;
   const text = msg?.text || msg?.caption;
   if (!msg || !text) return;
@@ -50,7 +53,20 @@ async function processTelegramUpdate(update: TelegramUpdate): Promise<void> {
     ? new Date(msg.date * 1000).toISOString()
     : new Date().toISOString();
 
-  for (const uid of getConnectedUserIds()) {
+  const targetUids = explicitUid
+    ? [explicitUid]
+    : findUserIdsForTelegramSender([
+        msg.chat?.id !== undefined ? String(msg.chat.id) : undefined,
+        msg.from?.id !== undefined ? String(msg.from.id) : undefined,
+        msg.from?.username,
+        msg.chat?.username,
+      ]);
+
+  if (targetUids.length === 0) {
+    return;
+  }
+
+  for (const uid of targetUids) {
     const analysis = await analyzeIncomingMessage(
       {
         source: 'telegram',
@@ -89,11 +105,17 @@ async function processTelegramUpdate(update: TelegramUpdate): Promise<void> {
   }
 }
 
-// Direct Telegram Bot Webhook (no challenge/verification token required)
+// Direct Telegram Bot Webhook (supports per-user /:uid or ?uid= routing directly from web UI)
 export async function handleTelegramWebhook(req: Request, res: Response): Promise<void> {
+  const rawUid =
+    (typeof req.params?.uid === 'string' && req.params.uid) ||
+    (typeof req.query?.uid === 'string' && req.query.uid) ||
+    '';
+  const safeUid = /^[a-zA-Z0-9_-]{1,128}$/.test(rawUid.trim()) ? rawUid.trim() : undefined;
+
   const update = req.body as TelegramUpdate;
   if (update && typeof update.update_id === 'number') {
-    await processTelegramUpdate(update);
+    await processTelegramUpdate(update, safeUid);
   }
   res.status(200).json({ ok: true });
 }

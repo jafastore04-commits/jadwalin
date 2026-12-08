@@ -37,6 +37,10 @@
           "type": "string",
           "maxLength": 64
         },
+        "webhookUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
         "timezone": {
           "type": "string",
           "minLength": 1,

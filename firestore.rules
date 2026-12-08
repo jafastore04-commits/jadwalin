@@ -40,8 +40,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'uid', 'email', 'displayName', 'digestHour', 'digestMinute',
-          'autoCalendarSync', 'pushEnabled', 'telegramHandle', 'timezone',
-          'createdAt', 'updatedAt'
+          'autoCalendarSync', 'pushEnabled', 'telegramHandle', 'webhookUrl',
+          'timezone', 'createdAt', 'updatedAt'
         ])
         && data.uid is string && data.uid == userId && data.uid == request.auth.uid
         && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
@@ -52,6 +52,7 @@ service cloud.firestore {
         && data.autoCalendarSync is bool
         && data.pushEnabled is bool
         && data.telegramHandle is string && data.telegramHandle.size() <= 64
+        && (!('webhookUrl' in data) || (data.webhookUrl is string && data.webhookUrl.size() <= 500 && (data.webhookUrl.size() == 0 || data.webhookUrl.matches('^https?://.*'))))
         && data.timezone is string && data.timezone.size() >= 1 && data.timezone.size() <= 64
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -185,7 +186,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'displayName', 'digestHour', 'digestMinute', 'autoCalendarSync',
-          'pushEnabled', 'telegramHandle', 'timezone', 'updatedAt'
+          'pushEnabled', 'telegramHandle', 'webhookUrl', 'timezone', 'updatedAt'
         ]);
       allow delete: if false;
 
