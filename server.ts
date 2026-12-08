@@ -143,8 +143,18 @@ async function bootstrap() {
   startTelegramBotPolling();
 
   if (process.env.NODE_ENV !== 'production') {
+    const disableHmr =
+      process.env.DISABLE_HMR === 'true' ||
+      (Boolean(process.env.APP_URL) && process.env.DISABLE_HMR !== 'false');
+    if (disableHmr) {
+      process.env.DISABLE_HMR = 'true';
+    }
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: disableHmr ? false : { server },
+        ws: { server },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);

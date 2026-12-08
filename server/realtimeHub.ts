@@ -18,7 +18,19 @@ export interface RealtimeEventPayload<T = unknown> {
 const clientsByUid = new Map<string, Set<WebSocket>>();
 
 export function initRealtimeHub(server: HttpServer): WebSocketServer {
-  const wss = new WebSocketServer({ server, path: '/ws' });
+  // Use noServer: true so we only handle upgrades for /ws and never interfere with Vite HMR upgrades
+  const wss = new WebSocketServer({ noServer: true });
+
+  server.on('upgrade', (req, socket, head) => {
+    const pathname = new URL(req.url || '/', 'http://localhost').pathname;
+    if (pathname !== '/ws') {
+      return;
+    }
+
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      wss.emit('connection', ws, req);
+    });
+  });
 
   wss.on('connection', async (socket, req) => {
     const url = new URL(req.url || '/ws', 'http://localhost');
